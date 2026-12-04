@@ -55,3 +55,57 @@ jobs:
           node-version: "24"
       - run: npm ci
       - run: npm run build
+
+  # Chỉ chạy khi đẩy lên main và cả hai bước kiểm tra ở trên đều qua.
+  deploy:
+    needs: [api, web]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-${{ matrix.target }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [api, web]
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ matrix.target == 'api' && secrets.VERCEL_PROJECT_ID_API || secrets.VERCEL_PROJECT_ID_WEB }}
+      PRODUCTION_DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+    steps:
+      - name: Kiểm tra cấu hình Vercel
+        id: config
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::warning::Chưa đặt secret VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID_${{ matrix.target == 'api' && 'API' || 'WEB' }} nên bỏ qua deploy ${{ matrix.target }}."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.config.outputs.ready == 'true'
+        uses: actions/checkout@v4
+      - if: steps.config.outputs.ready == 'true' && matrix.target == 'api'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Cập nhật cơ sở dữ liệu production (alembic)
+        if: steps.config.outputs.ready == 'true' && matrix.target == 'api' && env.PRODUCTION_DATABASE_URL != ''
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+        run: |
+          python -m pip install -r apps/api/requirements.txt
+          python -m alembic -c apps/api/alembic.ini upgrade head
+      - if: steps.config.outputs.ready == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Deploy lên Vercel (production)
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          npm install --global vercel@latest
+          vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+          vercel build --prod --token="$VERCEL_TOKEN"
+          url=$(vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN")
+          echo "### Đã deploy ${{ matrix.target }}: $url" >> "$GITHUB_STEP_SUMMARY"

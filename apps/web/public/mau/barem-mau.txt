@@ -1,0 +1,17 @@
+HƯỚNG DẪN CHẤM
+(Mỗi dòng là một mục barem, có số điểm ở cuối hoặc đầu dòng. Thêm "(bắt buộc)" nếu mục đó bắt buộc để đạt.)
+
+Câu 1 (3 điểm)
+- Tính đúng Δ = 1 (bắt buộc) ........ 1đ
+- Tìm đúng nghiệm x₁ = 3 ........ 1đ
+- Tìm đúng nghiệm x₂ = 2 ........ 1đ
+Lưu ý: chấp nhận cách nhẩm nghiệm.
+
+Câu 2 (3 điểm)
+- Lập điều kiện Δ' = 0 (bắt buộc) ........ 1đ
+- Tìm đúng m = 1 ........ 1đ
+- Tính đúng nghiệm kép x = 1 ........ 1đ
+
+Câu 3 (4 điểm)
+- Đưa từng căn về dạng k√2 (bắt buộc) ........ 2đ
+- Thu gọn đúng A = 2√2 ........ 2đ

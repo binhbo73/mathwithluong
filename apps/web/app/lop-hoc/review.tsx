@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Icon } from "../icons";
 import { errorLabels } from "./resources";
+import { Badge, EmptyState, PageHeader, Tabs } from "./ui";
 import { request } from "./request";
 
 type Candidate = { id: string; title: string; class_name: string; student_id: string; attempt_no: number; status: string };
@@ -225,39 +227,58 @@ export function ReviewQueue({ token }: { token: string }) {
       .then(setDetail).catch((failure: Error) => setError(failure.message)).finally(() => setBusy(false));
   }
 
-  return <section className="panel assignment-panel">
-    <h2>Duyệt bài</h2>
-    <div className="review-pager">
-      <button type="button" className="secondary" aria-pressed={mode === "pending"}
-        onClick={() => { setMode("pending"); setOffset(0); }}>Chờ duyệt</button>
-      <button type="button" className="secondary" aria-pressed={mode === "approved"}
-        onClick={() => { setMode("approved"); setOffset(0); }}>Đã duyệt</button>
-      <button type="button" className="secondary" onClick={() => {
-        setError("");
-        request<Queue>(token, queuePath).then(setQueue).catch((failure: Error) => setError(failure.message));
-      }}>Cập nhật danh sách</button>
-    </div>
-    {error && <p role="alert" className="form-error">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
-    {queue.items.length ? <ul>{queue.items.map((candidate) => <li key={candidate.id}>
-      <button type="button" className="secondary" disabled={busy} onClick={() => open(candidate)}>
-        {candidate.title} · {candidate.class_name} · Lượt {candidate.attempt_no} · Học sinh {candidate.student_id.slice(0, 8)}
-      </button>
-    </li>)}</ul> : <p>Danh sách đang trống.</p>}
-    {(offset > 0 || queue.next_offset !== null) && <div className="review-pager">
-      <button type="button" className="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 30))}>Danh sách trước</button>
-      <button type="button" className="secondary" disabled={queue.next_offset === null}
-        onClick={() => setOffset(queue.next_offset)}>Danh sách tiếp</button>
-    </div>}
-    {detail && selected && <>
-      <h3>{selected.title}</h3>
+  const statusLabel: Record<string, string> = { review: "Chờ duyệt", graded: "Có điểm tạm tính", approved: "Đã duyệt" };
+
+  if (detail && selected) return <>
+    <header className="page-header">
+      <div className="page-header-text">
+        <button type="button" className="back-link" onClick={() => { setDetail(null); setSelected(null); setNotice(""); }}>
+          <Icon name="chevron-left" width={16} height={16} />Duyệt bài</button>
+        <h1>{selected.title}</h1>
+        <p>{selected.class_name} · Lượt {selected.attempt_no} · Học sinh {selected.student_id.slice(0, 8)}</p>
+      </div>
+    </header>
+    {notice && <p className="notice" role="status"><Icon name="check" width={18} height={18} />{notice}</p>}
+    <section className="card review-card">
       <ReviewEditor key={`${detail.submission.id}:${detail.history[0]?.revision ?? 0}`} token={token} detail={detail}
         applied={async () => {
           setDetail(await request<Review>(token, `/submissions/${selected.id}/review`));
-          setNotice("Đã duyệt và công bố điểm.");
+          setNotice("Đã duyệt và công bố điểm cho học sinh.");
           try { setQueue(await request<Queue>(token, queuePath)); }
           catch (failure) { setError(failure instanceof Error ? failure.message : "Chưa tải được danh sách."); }
         }} />
-    </>}
-  </section>;
+    </section>
+  </>;
+
+  return <>
+    <PageHeader title="Duyệt bài" description="Kiểm tra bài làm cạnh kết quả chấm tự động, điều chỉnh rồi công bố điểm."
+      actions={<button type="button" className="secondary" onClick={() => {
+        setError("");
+        request<Queue>(token, queuePath).then(setQueue).catch((failure: Error) => setError(failure.message));
+      }}><Icon name="sparkle" />Làm mới</button>} />
+    <Tabs label="Trạng thái duyệt" value={mode} onChange={(value) => { setMode(value); setOffset(0); }}
+      items={[{ id: "pending", label: "Chờ duyệt" }, { id: "approved", label: "Đã duyệt" }]} />
+    {error && <p role="alert" className="form-error">{error}</p>}
+    <section className="card table-card">
+      {queue.items.length ? <div className="table-wrap"><table className="table clickable">
+        <thead><tr><th>Bài giao</th><th>Lớp</th><th>Học sinh</th><th>Lượt</th><th>Trạng thái</th><th aria-label="Mở" /></tr></thead>
+        <tbody>{queue.items.map((candidate) => <tr key={candidate.id} tabIndex={0}
+          onClick={() => { if (!busy) open(candidate); }} onKeyDown={(event) => { if (event.key === "Enter" && !busy) open(candidate); }}>
+          <td><span className="cell-title"><span className="row-icon"><Icon name="review" width={18} height={18} /></span>{candidate.title}</span></td>
+          <td>{candidate.class_name}</td>
+          <td><code>{candidate.student_id.slice(0, 8)}</code></td>
+          <td>{candidate.attempt_no}</td>
+          <td><Badge tone={candidate.status === "approved" ? "green" : "amber"}>{statusLabel[candidate.status] ?? candidate.status}</Badge></td>
+          <td className="cell-end">{busy && selected?.id === candidate.id ? <span className="spinner dark" /> : <Icon name="chevron-right" width={18} height={18} />}</td>
+        </tr>)}</tbody>
+      </table></div> : <EmptyState icon="review" title={mode === "pending" ? "Không có bài chờ duyệt" : "Chưa có bài đã duyệt"}
+        text={mode === "pending" ? "Bài cần giáo viên xem lại sẽ hiện ở đây sau khi học sinh nộp." : undefined} />}
+      {(offset > 0 || queue.next_offset !== null) && <div className="pager">
+        <button type="button" className="secondary small" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 30))}>
+          <Icon name="chevron-left" width={16} height={16} />Trước</button>
+        <button type="button" className="secondary small" disabled={queue.next_offset === null}
+          onClick={() => setOffset(queue.next_offset ?? offset)}>Tiếp<Icon name="chevron-right" width={16} height={16} /></button>
+      </div>}
+    </section>
+  </>;
 }

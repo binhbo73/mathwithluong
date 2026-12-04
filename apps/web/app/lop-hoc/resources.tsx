@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { Icon } from "../icons";
 import { request } from "./request";
+import { Badge, Drawer, EmptyState, Modal, PageHeader, SearchBox, SkeletonRows, normalize, useToast } from "./ui";
 
 export const errorLabels = {
   arithmetic: "Tính toán",
@@ -62,25 +64,29 @@ export function ResourceLibrary({ token, classes, topics }: {
   classes: { id: string; name: string }[];
   topics: { id: string; name: string; grade_level: number }[];
 }) {
-  const [items, setItems] = useState<Resource[]>([]);
+  const { push } = useToast();
+  const [items, setItems] = useState<Resource[] | null>(null);
   const [kind, setKind] = useState("link");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [classFilter, setClassFilter] = useState("");
+  const [player, setPlayer] = useState<{ resource: Resource; url: string; expires: number } | null>(null);
 
   useEffect(() => {
     let active = true;
     request<Resource[]>(token, "/learning-resources").then((rows) => { if (active) setItems(rows); })
-      .catch((failure: Error) => { if (active) setError(failure.message); });
+      .catch((failure: Error) => { if (active) { setItems([]); push({ tone: "error", title: "Không tải được tài liệu", text: failure.message }); } });
     return () => { active = false; };
-  }, [token]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const values = new FormData(form);
     setError("");
-    setNotice("");
     setBusy(true);
     try {
       const resource = await request<Resource>(token, "/learning-resources", {
@@ -90,10 +96,11 @@ export function ResourceLibrary({ token, classes, topics }: {
           stream_uid: values.get("stream_uid"), start_seconds: Number(values.get("start_seconds")),
         }),
       });
-      setItems((current) => [...current, resource]);
-      setNotice("Đã thêm tài liệu.");
+      setItems((current) => [...(current ?? []), resource]);
+      push({ tone: "success", title: "Đã thêm tài liệu", text: resource.title });
       form.reset();
       setKind("link");
+      setOpen(false);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Chưa thêm được tài liệu.");
     } finally {
@@ -101,38 +108,92 @@ export function ResourceLibrary({ token, classes, topics }: {
     }
   }
 
-  return <section className="panel assignment-panel">
-    <h2>Tài liệu học lại</h2>
-    {error && <p role="alert" className="form-error">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
-    {items.length > 0 && <ResourceList token={token} items={items} />}
-    {!classes.length || !topics.length ? <p>Cần có lớp và chủ đề để thêm tài liệu.</p> :
-      <form onSubmit={(event) => void add(event)}>
-        <fieldset disabled={busy}>
-          <legend>Thêm tài liệu</legend>
-          <label>Tên tài liệu<input name="title" required maxLength={160} /></label>
-          <label>Lớp áp dụng<select name="class_id" required defaultValue="">
+  async function play(resource: Resource) {
+    try {
+      const playback = await request<{ url: string; expires: number }>(token, `/learning-resources/${resource.id}/playback`);
+      setPlayer({ resource, ...playback });
+    } catch (failure) {
+      push({ tone: "error", title: "Chưa mở được video", text: failure instanceof Error ? failure.message : undefined });
+    }
+  }
+
+  const ready = classes.length > 0 && topics.length > 0;
+  const className = (id: string) => classes.find((room) => room.id === id)?.name ?? "—";
+  const topicName = (id: string) => topics.find((topic) => topic.id === id)?.name ?? "—";
+  const rows = (items ?? []).filter((item) => (!classFilter || item.class_id === classFilter)
+    && normalize(`${item.title} ${topicName(item.topic_id)}`).includes(normalize(query)));
+  const action = <button type="button" disabled={!ready} title={ready ? undefined : "Cần có lớp và chủ đề trước"}
+    onClick={() => setOpen(true)}><Icon name="plus" />Thêm tài liệu</button>;
+
+  return <>
+    <PageHeader title="Tài liệu học lại" actions={action}
+      description="Video và liên kết ôn tập, tự gợi ý cho học sinh theo chủ đề và lỗi sai sau khi chấm." />
+    <section className="card table-card">
+      <div className="toolbar">
+        <SearchBox value={query} onChange={setQuery} placeholder="Tìm tài liệu, chủ đề…" />
+        {classes.length > 1 && <select className="toolbar-select" aria-label="Lọc theo lớp" value={classFilter}
+          onChange={(event) => setClassFilter(event.target.value)}>
+          <option value="">Tất cả lớp</option>
+          {classes.map((room) => <option key={room.id} value={room.id}>{room.name}</option>)}
+        </select>}
+      </div>
+      {items === null ? <SkeletonRows /> : !items.length ? <EmptyState icon="play" title="Chưa có tài liệu"
+        text={ready ? "Thêm video hoặc liên kết để học sinh ôn đúng phần còn yếu." : "Cần có ít nhất một lớp và một chủ đề trước khi thêm tài liệu."}
+        action={ready ? action : undefined} />
+        : !rows.length ? <EmptyState icon="search" title="Không tìm thấy tài liệu phù hợp" />
+        : <div className="table-wrap"><table className="table">
+          <thead><tr><th>Tài liệu</th><th>Chủ đề</th><th>Lớp</th><th>Lỗi gợi ý</th><th aria-label="Mở" /></tr></thead>
+          <tbody>{rows.map((item) => <tr key={item.id}>
+            <td><span className="cell-title"><span className="row-icon"><Icon name={item.kind === "video" ? "play" : "file"} width={18} height={18} /></span>{item.title}</span></td>
+            <td>{topicName(item.topic_id)}</td>
+            <td>{className(item.class_id)}</td>
+            <td>{item.error_code ? <Badge tone="amber">{errorLabels[item.error_code]}</Badge> : <span className="muted">Dùng chung</span>}</td>
+            <td className="cell-end">{item.kind === "link" && item.url
+              ? <a className="text-link" href={item.url} target="_blank" rel="noreferrer">Mở<Icon name="arrow" width={14} height={14} /></a>
+              : <button type="button" className="secondary small" onClick={() => void play(item)}><Icon name="play" width={16} height={16} />Xem</button>}</td>
+          </tr>)}</tbody>
+        </table></div>}
+    </section>
+
+    <Drawer open={open} onClose={() => { setOpen(false); setError(""); }} title="Thêm tài liệu"
+      description="Tài liệu gắn với một lớp và một chủ đề; có thể chỉ gợi ý khi học sinh mắc một loại lỗi cụ thể."
+      footer={<>
+        <button type="button" className="secondary" onClick={() => setOpen(false)}>Huỷ</button>
+        <button form="resource-form" disabled={busy} data-loading={busy || undefined}>Thêm tài liệu</button>
+      </>}>
+      <form id="resource-form" className="form" onSubmit={(event) => void add(event)}>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <label>Tên tài liệu<input name="title" required maxLength={160} placeholder="Ví dụ: Video giải phương trình bậc hai" /></label>
+        <div className="segmented" role="radiogroup" aria-label="Loại tài liệu">
+          <button type="button" role="radio" aria-checked={kind === "link"} onClick={() => setKind("link")}><Icon name="file" width={16} height={16} />Liên kết</button>
+          <button type="button" role="radio" aria-checked={kind === "video"} onClick={() => setKind("video")}><Icon name="play" width={16} height={16} />Video riêng tư</button>
+        </div>
+        {kind === "link" ? <label>Liên kết (https://…)<input name="url" type="url" maxLength={2000} required placeholder="https://" /></label> :
+          <div className="field-row">
+            <label>Mã video Stream<input name="stream_uid" pattern="[a-f0-9]{32}" required className="mono" /></label>
+            <label>Bắt đầu ở giây<input name="start_seconds" type="number" min="0" max="86400" defaultValue={0} required /></label>
+          </div>}
+        <div className="field-row">
+          <label>Lớp áp dụng<select name="class_id" required defaultValue={classes.length === 1 ? classes[0].id : ""}>
             <option value="">Chọn lớp</option>
             {classes.map((room) => <option value={room.id} key={room.id}>{room.name}</option>)}
           </select></label>
-          <label>Chủ đề tài liệu<select name="topic_id" required defaultValue="">
+          <label>Chủ đề<select name="topic_id" required defaultValue="">
             <option value="">Chọn chủ đề</option>
             {topics.map((topic) => <option key={topic.id} value={topic.id}>Khối {topic.grade_level} · {topic.name}</option>)}
           </select></label>
-          <label>Mã lỗi tài liệu<select name="error_code" defaultValue="">
-            <option value="">Dùng chung cho chủ đề</option>
-            {Object.entries(errorLabels).map(([code, label]) => <option value={code} key={code}>{label}</option>)}
-          </select></label>
-          <label>Loại tài liệu<select value={kind} onChange={(event) => setKind(event.target.value)}>
-            <option value="link">Liên kết HTTPS</option><option value="video">Video Stream riêng tư</option>
-          </select></label>
-          {kind === "link" ? <label>Liên kết tài liệu<input name="url" type="url" maxLength={2000} required /></label> :
-            <>
-              <label>Mã video Stream<input name="stream_uid" pattern="[a-f0-9]{32}" required /></label>
-              <label>Bắt đầu ở giây<input name="start_seconds" type="number" min="0" max="86400" defaultValue={0} required /></label>
-            </>}
-          <button>Thêm tài liệu</button>
-        </fieldset>
-      </form>}
-  </section>;
+        </div>
+        <label>Gợi ý khi học sinh mắc lỗi<select name="error_code" defaultValue="">
+          <option value="">Mọi lỗi trong chủ đề</option>
+          {Object.entries(errorLabels).map(([code, label]) => <option value={code} key={code}>{label}</option>)}
+        </select></label>
+      </form>
+    </Drawer>
+
+    <Modal open={Boolean(player)} onClose={() => setPlayer(null)} title={player?.resource.title ?? ""}
+      description={player ? `Liên kết xem có hiệu lực đến ${new Date(player.expires * 1000).toLocaleTimeString("vi-VN")}.` : undefined}>
+      {player && <div className="review-video"><iframe src={player.url} title={player.resource.title}
+        allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen referrerPolicy="origin" /></div>}
+    </Modal>
+  </>;
 }

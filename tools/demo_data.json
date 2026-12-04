@@ -1,0 +1,85 @@
+{
+  "accounts": {
+    "teacher": { "email": "giaovien.demo@example.com", "role": "teacher" },
+    "student": { "email": "hocsinh.demo@example.com", "role": "student" }
+  },
+  "topics": [
+    { "name": "Phương trình bậc hai", "slug": "phuong-trinh-bac-hai", "grade_level": 9 },
+    { "name": "Hệ phương trình bậc nhất hai ẩn", "slug": "he-phuong-trinh", "grade_level": 9 },
+    { "name": "Căn bậc hai", "slug": "can-bac-hai", "grade_level": 9 }
+  ],
+  "class": { "name": "Lớp 9A (dữ liệu thử)", "school_year": "2026-2027" },
+  "question_sets": [
+    {
+      "title": "Ôn tập phương trình bậc hai",
+      "description": "Bộ đề thử gồm 3 câu, đã có barem và được giao cho lớp.",
+      "assignment": {
+        "title": "Kiểm tra 15 phút: Phương trình bậc hai",
+        "opens_days_ago": 1,
+        "due_in_days": 14,
+        "pass_score": "5",
+        "max_attempts": 3,
+        "allow_late": true
+      },
+      "questions": [
+        {
+          "topic": "phuong-trinh-bac-hai",
+          "prompt_md": "Giải phương trình x² − 5x + 6 = 0.",
+          "answer_key": "Δ = 1; x₁ = 3, x₂ = 2",
+          "max_score": "3",
+          "rubric": [
+            { "code": "delta", "description": "Tính đúng Δ = 1", "points": "1", "required": true },
+            { "code": "x1", "description": "Tìm đúng nghiệm x₁ = 3", "points": "1" },
+            { "code": "x2", "description": "Tìm đúng nghiệm x₂ = 2", "points": "1" }
+          ]
+        },
+        {
+          "topic": "phuong-trinh-bac-hai",
+          "prompt_md": "Tìm m để phương trình x² − 2x + m = 0 có nghiệm kép. Tính nghiệm kép đó.",
+          "answer_key": "Δ' = 1 − m = 0 ⇒ m = 1; nghiệm kép x = 1",
+          "max_score": "3",
+          "rubric": [
+            { "code": "dk", "description": "Lập điều kiện Δ' = 0 (hoặc Δ = 0)", "points": "1", "required": true },
+            { "code": "m", "description": "Tìm đúng m = 1", "points": "1" },
+            { "code": "nghiem", "description": "Tính đúng nghiệm kép x = 1", "points": "1" }
+          ]
+        },
+        {
+          "topic": "can-bac-hai",
+          "prompt_md": "Rút gọn biểu thức A = √50 − 3√8 + √18.",
+          "answer_key": "A = 5√2 − 6√2 + 3√2 = 2√2",
+          "max_score": "4",
+          "rubric": [
+            { "code": "tach", "description": "Đưa từng căn về dạng k√2", "points": "2", "required": true },
+            { "code": "ketqua", "description": "Thu gọn đúng A = 2√2", "points": "2" }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Hệ phương trình bậc nhất hai ẩn",
+      "description": "Bộ đề thử chưa giao, để giáo viên tự tạo bài giao.",
+      "questions": [
+        {
+          "topic": "he-phuong-trinh",
+          "prompt_md": "Giải hệ phương trình: x + y = 5 và x − y = 1.",
+          "answer_key": "x = 3, y = 2",
+          "max_score": "2"
+        },
+        {
+          "topic": "he-phuong-trinh",
+          "prompt_md": "Giải hệ phương trình: 2x + 3y = 13 và x − y = 4.",
+          "answer_key": "x = 5, y = 1",
+          "max_score": "3"
+        }
+      ]
+    }
+  ],
+  "resources": [
+    {
+      "topic": "phuong-trinh-bac-hai",
+      "title": "Đọc thêm: Phương trình bậc hai (Wikipedia)",
+      "url": "https://vi.wikipedia.org/wiki/Phương_trình_bậc_hai"
+    }
+  ]
+}

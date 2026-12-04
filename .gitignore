@@ -10,3 +10,7 @@ next-env.d.ts
 *.sqlite3
 .env
 .env.local
+
+# Tệp sinh ra khi build
+*.tsbuildinfo
+supabase/.temp/

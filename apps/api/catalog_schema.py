@@ -45,6 +45,8 @@ questions = sa.Table(
     sa.Column("prompt_md", sa.Text, nullable=False),
     sa.Column("answer_key", sa.Text, nullable=False),
     sa.Column("max_score", sa.Numeric(6, 2), nullable=False),
+    # Barem gắn sẵn với câu hỏi: [{code, description, points, required}], tự điền khi giao bài.
+    sa.Column("rubric", sa.JSON, nullable=False, server_default="[]"),
     sa.UniqueConstraint("set_id", "position", name="uq_question_set_position"),
     sa.CheckConstraint("max_score > 0", name="ck_questions_max_score"),
 )

@@ -5,18 +5,46 @@ export async function request<T>(token: string, path: string, body?: unknown, me
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
   });
-  if (response.status === 401) throw new Error("Phiên đã hết hạn. Hãy đăng xuất và đăng nhập lại.");
+  return readResponse<T>(response);
+}
+
+/** Lỗi từ API, kèm mã HTTP và số giây nên chờ (Retry-After) để có thể tự thử lại. */
+export class HttpError extends Error {
+  status: number;
+  retryAfter: number | null;
+  constructor(message: string, status: number, retryAfter: number | null = null) {
+    super(message);
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
+
+async function readResponse<T>(response: Response): Promise<T> {
+  if (response.status === 401) throw new HttpError("Phiên đã hết hạn. Hãy đăng xuất và đăng nhập lại.", 401);
   if (!response.ok) {
     const { detail } = await response.json().catch(() => ({}));
-    if (typeof detail === "string") throw new Error(detail);
+    const wait = Number(response.headers.get("retry-after"));
+    if (typeof detail === "string") throw new HttpError(detail, response.status, wait > 0 ? wait : null);
     if (Array.isArray(detail)) {
       const messages = detail.map((item) => typeof item === "string" ? item : item?.msg);
       const readable = messages.filter((message): message is string => typeof message === "string");
       if (readable.length) throw new Error(readable.map((message) => message.replace(/^Value error, /, "")).join(" · "));
     }
-    throw new Error("Không thể lưu. Kiểm tra lại dữ liệu đã nhập.");
+    throw new Error(response.status === 413 ? "Tệp quá lớn (tối đa 10 MB)." : "Không thể lưu. Kiểm tra lại dữ liệu đã nhập.");
   }
   return response.json();
+}
+
+/** Gửi nguyên tệp lên API (không cần multipart); tên tệp đi kèm trong tham số filename. */
+export async function uploadFile<T>(token: string, path: string, file: File): Promise<T> {
+  const separator = path.includes("?") ? "&" : "?";
+  const response = await fetch(`/api/backend${path}${separator}filename=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": file.type || "application/octet-stream" },
+    body: file,
+    cache: "no-store",
+  });
+  return readResponse<T>(response);
 }
 
 export function saveDownload(blob: Blob, filename: string) {

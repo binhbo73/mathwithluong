@@ -1,205 +1,107 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
-import { Assignments } from "./assignments";
-import { request, saveDownload } from "./request";
-import { ReviewQueue } from "./review";
-import { ResourceLibrary } from "./resources";
+import { useEffect, useState } from "react";
+import { Icon, type IconName } from "../icons";
+import { useData } from "./data";
+import { request } from "./request";
+import { useSession } from "./session";
+import { Badge, Card, EmptyState, PageHeader, SkeletonRows } from "./ui";
 
-type User = { id: string; role: "teacher" | "student" };
-type Classroom = { id: string; name: string; school_year: string; join_code?: string };
-type Topic = { id: string; name: string; grade_level: number };
-type Question = { topic_id: string | null; prompt_md: string; answer_key: string; max_score: string };
-type QuestionSet = { id: string; title: string; description: string; questions?: Question[] };
+type TeacherAssignment = { id: string; class_id: string; published_version: number; draft: { title: string; due_at: string } };
+type StudentAssignment = { id: string; class_id: string; title: string; due_at: string; max_attempts: number };
+type Row = TeacherAssignment | StudentAssignment;
 
-const emptyQuestion = (): Question => ({ topic_id: null, prompt_md: "", answer_key: "", max_score: "1" });
+const formatDate = (iso: string) => new Date(iso).toLocaleString("vi-VN", { dateStyle: "medium", timeStyle: "short" });
 
-export default function ClassroomPage() {
-  const [session, setSession] = useState<{ user: User; token: string } | null>(null);
-  const [classes, setClasses] = useState<Classroom[]>([]);
-  const [topics, setTopics] = useState<Topic[]>([]);
-  const [sets, setSets] = useState<QuestionSet[]>([]);
-  const [selected, setSelected] = useState<QuestionSet | null>(null);
-  const [draft, setDraft] = useState<Question[]>([emptyQuestion()]);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+function greeting() {
+  const hour = new Date().getHours();
+  return hour < 11 ? "Chào buổi sáng" : hour < 14 ? "Chào buổi trưa" : hour < 18 ? "Chào buổi chiều" : "Chào buổi tối";
+}
 
-  function exportAccount() {
-    if (!session) return;
-    void run(async () => {
-      const data = await request<unknown>(session.token, "/me/export");
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-      saveDownload(blob, "hoc-toan-export.json");
-    });
-  }
+function Stat({ href, icon, label, value, loading }: { href: string; icon: IconName; label: string; value: number; loading: boolean }) {
+  return <Link href={href} className="stat-card">
+    <span className="stat-icon"><Icon name={icon} /></span>
+    <span className="stat-label">{label}</span>
+    <strong className="stat-value">{loading ? <span className="skeleton-text" /> : value}</strong>
+    <Icon name="arrow" width={18} height={18} className="stat-arrow" />
+  </Link>;
+}
 
-  async function run(operation: () => Promise<void>) {
-    setError("");
-    setBusy(true);
-    try {
-      await operation();
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Không thể hoàn tất yêu cầu.");
-    } finally {
-      setBusy(false);
-    }
-  }
+export default function Overview() {
+  const { token, user } = useSession();
+  const { classes, sets, topics, loading } = useData();
+  const teacher = user.role === "teacher";
+  const [assignments, setAssignments] = useState<Row[] | null>(null);
 
-  function login(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    void run(async () => {
-      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-      const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-      if (!url || !key) throw new Error("Trang web chưa được cấu hình Supabase.");
-      const response = await fetch(`${url.replace(/\/$/, "")}/auth/v1/token?grant_type=password`, {
-        method: "POST",
-        headers: { apikey: key, "Content-Type": "application/json" },
-        body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
-      });
-      if (!response.ok) throw new Error("Không đăng nhập được. Kiểm tra email và mật khẩu.");
-      const { access_token: token } = await response.json();
-      const [user, rows] = await Promise.all([
-        request<User>(token, "/me"), request<Classroom[]>(token, "/classes"),
-      ]);
-      if (user.role === "teacher") {
-        const [catalog, questionSets] = await Promise.all([
-          request<Topic[]>(token, "/topics"), request<QuestionSet[]>(token, "/question-sets"),
-        ]);
-        setTopics(catalog);
-        setSets(questionSets);
-      }
-      setClasses(rows);
-      setSession({ user, token });
-    });
-  }
+  useEffect(() => {
+    let active = true;
+    request<Row[]>(token, "/assignments").then((rows) => { if (active) setAssignments(rows); })
+      .catch(() => { if (active) setAssignments([]); });
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user.id]);
 
-  function submit(event: FormEvent<HTMLFormElement>, path: string, operation: (form: FormData) => unknown, refresh: () => Promise<void>) {
-    event.preventDefault();
-    if (!session) return;
-    const form = event.currentTarget;
-    const data = new FormData(form);
-    void run(async () => {
-      await request(session.token, path, operation(data));
-      form.reset();
-      await refresh();
-    });
-  }
+  const className = (id: string) => classes.find((room) => room.id === id)?.name ?? "";
+  const now = Date.now();
+  const upcoming = (assignments ?? [])
+    .map((row) => "draft" in row
+      ? { id: row.id, title: row.draft.title, due: row.draft.due_at, cls: className(row.class_id), published: row.published_version > 0 }
+      : { id: row.id, title: row.title, due: row.due_at, cls: className(row.class_id), published: true })
+    .sort((a, b) => new Date(a.due).getTime() - new Date(b.due).getTime())
+    .slice(0, 6);
 
-  const teacher = session?.user.role === "teacher";
+  const actions: { href: string; icon: IconName; title: string; text: string }[] = teacher ? [
+    { href: "/lop-hoc/lop?tao=1", icon: "users", title: "Tạo lớp mới", text: "Nhận mã tham gia để gửi học sinh" },
+    { href: "/lop-hoc/bo-de/tao", icon: "book", title: "Soạn bộ đề", text: "Gõ trực tiếp hoặc nhập từ Word, Excel, PDF" },
+    { href: "/lop-hoc/bai-giao", icon: "clipboard", title: "Giao bài", text: "Chọn bộ đề, đặt hạn nộp và barem" },
+    { href: "/lop-hoc/duyet-bai", icon: "review", title: "Duyệt bài", text: "Xem bài làm và công bố điểm" },
+  ] : [
+    { href: "/lop-hoc/bai-giao", icon: "clipboard", title: "Làm bài tập", text: "Xem đề và nộp ảnh bài làm" },
+    { href: "/lop-hoc/lop?tham-gia=1", icon: "users", title: "Tham gia lớp", text: "Nhập mã lớp giáo viên gửi" },
+  ];
 
-  return (
-    <main className="workspace">
-      <header><Link href="/">Học toán cùng anh Lương</Link></header>
-      <h1>{session ? "Lớp học" : "Đăng nhập"}</h1>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {!session ? (
-        <form className="panel" onSubmit={login}>
-          <label>Email<input name="email" type="email" autoComplete="username" required /></label>
-          <label>Mật khẩu<input name="password" type="password" autoComplete="current-password" required /></label>
-          <button disabled={busy}>Đăng nhập</button>
-        </form>
-      ) : (
-        <>
-          <button type="button" className="secondary" disabled={busy} onClick={() => {
-            setSession(null);
-            setClasses([]);
-            setTopics([]);
-            setSets([]);
-            setSelected(null);
-            setDraft([emptyQuestion()]);
-            setError("");
-          }}>Đăng xuất</button>
-          <div className="workspace-grid">
-            <section className="panel">
-              <h2>{teacher ? "Lớp của tôi" : "Lớp đã tham gia"}</h2>
-              {classes.length ? <ul>{classes.map((room) => (
-                <li key={room.id}>{room.name} · {room.school_year}
-                  {room.join_code && <div>Mã tham gia <code>{room.join_code}</code></div>}
-                </li>
-              ))}</ul> : <p>Chưa có lớp học.</p>}
-            </section>
-            <form className="panel" onSubmit={(event) => submit(
-              event, teacher ? "/classes" : "/classes/join",
-              (form) => Object.fromEntries(form),
-              async () => setClasses(await request(session.token, "/classes")),
-            )}>
-              <h2>{teacher ? "Tạo lớp" : "Tham gia lớp"}</h2>
-              {teacher ? <>
-                <label>Tên lớp<input name="name" maxLength={120} required /></label>
-                <label>Năm học<input name="school_year" placeholder="2026-2027" pattern="[0-9]{4}-[0-9]{4}" required /></label>
-              </> : <label>Mã tham gia<input name="code" autoCapitalize="characters" pattern="[A-Fa-f0-9]{16}" required /></label>}
-              <button disabled={busy}>{teacher ? "Tạo lớp" : "Tham gia"}</button>
-            </form>
-          </div>
-          {teacher && <div className="workspace-grid">
-            <section className="panel">
-              <h2>Bộ đề của tôi</h2>
-              {sets.length ? <ul>{sets.map((set) => <li key={set.id}><button type="button" className="secondary" disabled={busy}
-                onClick={() => void run(async () => setSelected(await request(session.token, `/question-sets/${set.id}`)))}>
-                {set.title}
-              </button></li>)}</ul> : <p>Chưa có bộ đề.</p>}
-              {selected && <div>
-                <h3>{selected.title}</h3>
-                {selected.description && <p>{selected.description}</p>}
-                <ol>{selected.questions?.map((question, index) => <li key={index}>
-                  <p>{question.prompt_md}</p>
-                  <p>Đáp án {question.answer_key || "chưa nhập"} · {question.max_score} điểm</p>
-                </li>)}</ol>
-              </div>}
-              <form onSubmit={(event) => submit(event, "/topics", (form) => ({
-                name: form.get("name"), slug: form.get("slug"), grade_level: Number(form.get("grade_level")),
-              }), async () => setTopics(await request(session.token, "/topics")))}>
-                <h3>Thêm chủ đề</h3>
-                <label>Tên chủ đề<input name="name" maxLength={200} required /></label>
-                <label>Mã chủ đề<input name="slug" placeholder="phuong-trinh" pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={200} required /></label>
-                <label>Khối<input name="grade_level" type="number" min={6} max={12} required /></label>
-                <button disabled={busy}>Thêm chủ đề</button>
-              </form>
-            </section>
-            <form className="panel" onSubmit={(event) => submit(event, "/question-sets",
-              (form) => ({ ...Object.fromEntries(form), questions: draft }),
-              async () => {
-                setDraft([emptyQuestion()]);
-                setSets(await request(session.token, "/question-sets"));
-              })}>
-              <h2>Tạo bộ đề</h2>
-              <label>Tên bộ đề<input name="title" maxLength={160} required /></label>
-              <label>Mô tả<textarea name="description" maxLength={4000} /></label>
-              {draft.map((question, index) => {
-                const update = (values: Partial<Question>) => setDraft((items) => items.map(
-                  (item, position) => position === index ? { ...item, ...values } : item,
-                ));
-                return <fieldset key={index}>
-                  <legend>Câu {index + 1}</legend>
-                  <label>Đề bài<textarea value={question.prompt_md} maxLength={12000} required onChange={(e) => update({ prompt_md: e.target.value })} /></label>
-                  <label>Đáp án<textarea value={question.answer_key} maxLength={12000} onChange={(e) => update({ answer_key: e.target.value })} /></label>
-                  <label>Điểm tối đa<input type="number" min="0.01" max="9999.99" step="0.01" required value={question.max_score} onChange={(e) => update({ max_score: e.target.value })} /></label>
-                  <label>Chủ đề<select value={question.topic_id ?? ""} onChange={(e) => update({ topic_id: e.target.value || null })}>
-                    <option value="">Chưa chọn</option>
-                    {topics.map((topic) => <option value={topic.id} key={topic.id}>Khối {topic.grade_level} · {topic.name}</option>)}
-                  </select></label>
-                  {draft.length > 1 && <button type="button" className="secondary" disabled={busy}
-                    onClick={() => setDraft((items) => items.filter((_, position) => position !== index))}>Bỏ câu {index + 1}</button>}
-                </fieldset>;
-              })}
-              <button type="button" className="secondary" disabled={busy || draft.length >= 100}
-                onClick={() => setDraft((items) => [...items, emptyQuestion()])}>Thêm câu</button>
-              <button disabled={busy}>Lưu bộ đề</button>
-            </form>
-          </div>}
-          <Assignments token={session.token} teacher={teacher} classes={classes} sets={sets} />
-          <section className="panel assignment-panel">
-            <h2>Dữ liệu của tôi</h2>
-            <button type="button" className="secondary" disabled={busy} onClick={exportAccount}>Tải dữ liệu</button>
-          </section>
-          {teacher && <>
-            <ReviewQueue token={session.token} />
-            <ResourceLibrary token={session.token} classes={classes} topics={topics} />
-          </>}
-        </>
-      )}
-    </main>
-  );
+  return <>
+    <PageHeader eyebrow={teacher ? "Bảng điều khiển giáo viên" : "Góc học tập"} title={`${greeting()}!`}
+      description={teacher ? "Tổng quan lớp học, bộ đề và các bài đang giao." : "Các lớp bạn đã tham gia và bài tập cần làm."} />
+
+    <div className="stat-grid">
+      <Stat href="/lop-hoc/lop" icon="users" label={teacher ? "Lớp đang dạy" : "Lớp đã tham gia"} value={classes.length} loading={loading} />
+      <Stat href="/lop-hoc/bai-giao" icon="clipboard" label={teacher ? "Bài giao" : "Bài tập"} value={assignments?.length ?? 0} loading={assignments === null} />
+      {teacher && <Stat href="/lop-hoc/bo-de" icon="book" label="Bộ đề" value={sets.length} loading={loading} />}
+      {teacher && <Stat href="/lop-hoc/bo-de?tab=chu-de" icon="layers" label="Chủ đề" value={topics.length} loading={loading} />}
+    </div>
+
+    <div className="overview-grid">
+      <Card title={teacher ? "Bài giao theo hạn nộp" : "Bài tập sắp đến hạn"}
+        actions={<Link href="/lop-hoc/bai-giao" className="text-link">Xem tất cả <Icon name="chevron-right" width={16} height={16} /></Link>}>
+        {assignments === null ? <SkeletonRows rows={3} /> : upcoming.length ? <ul className="timeline">
+          {upcoming.map((item) => {
+            const overdue = new Date(item.due).getTime() < now;
+            return <li key={item.id}>
+              <Link href={`/lop-hoc/bai-giao?mo=${item.id}`}>
+                <span className="timeline-dot" data-overdue={overdue || undefined} />
+                <span className="timeline-main"><strong>{item.title || "Chưa đặt tên"}</strong><span>{item.cls}</span></span>
+                <span className="timeline-meta">
+                  {!item.published ? <Badge tone="amber">Nháp</Badge> : overdue ? <Badge>Đã hết hạn</Badge> : <Badge tone="green">Đang mở</Badge>}
+                  <span><Icon name="calendar" width={14} height={14} />{formatDate(item.due)}</span>
+                </span>
+              </Link>
+            </li>;
+          })}
+        </ul> : <EmptyState icon="clipboard" title={teacher ? "Chưa có bài giao" : "Chưa có bài tập"}
+          text={teacher ? "Tạo bài giao từ một bộ đề để học sinh bắt đầu nộp bài." : "Khi giáo viên giao bài, bài tập sẽ hiện ở đây."} />}
+      </Card>
+
+      <Card title="Thao tác nhanh">
+        <div className="quick-actions">
+          {actions.map((action) => <Link key={action.title} href={action.href} className="quick-action">
+            <span className="quick-icon"><Icon name={action.icon} /></span>
+            <span><strong>{action.title}</strong><span>{action.text}</span></span>
+            <Icon name="chevron-right" width={18} height={18} />
+          </Link>)}
+        </div>
+      </Card>
+    </div>
+  </>;
 }

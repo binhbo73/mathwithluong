@@ -522,6 +522,8 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(purge(self.engine, None, clock=clock, limit=100, apply=False), (0, 0))
         with self.assertRaisesRegex(RuntimeError, "Finish pending submission deletions"):
             command.downgrade(Config("apps/api/alembic.ini"), "0006_review")
+        # Các bản sau 0007 đã được hạ trước khi 0007 chặn lại: nâng lại để các bước sau dùng đúng lược đồ.
+        command.upgrade(Config("apps/api/alembic.ini"), "head")
 
         later = clock + timedelta(minutes=5)
         self.assertEqual(pilot_snapshot(self.engine, later)["deletions_due"], 1)

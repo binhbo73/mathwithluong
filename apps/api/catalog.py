@@ -16,6 +16,7 @@ from .database import Database
 
 
 router = APIRouter()
+MAX_BANK_QUESTIONS = 2000
 JoinCode = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^[0-9A-Fa-f]{16}$")]
 
 
@@ -47,17 +48,35 @@ class TopicInput(Input):
     parent_id: UUID | None = None
 
 
+class BankRubricItem(Input):
+    code: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,32}$")
+    description: str = Field(min_length=1, max_length=2000)
+    points: Decimal = Field(ge=0, max_digits=8, decimal_places=2)
+    required: bool = False
+
+
 class QuestionInput(Input):
     topic_id: UUID | None = None
     prompt_md: str = Field(min_length=1, max_length=12000)
     answer_key: str = Field(default="", max_length=12000)
     max_score: Decimal = Field(gt=0, max_digits=6, decimal_places=2)
+    rubric: list[BankRubricItem] = Field(default_factory=list, max_length=100)
+
+    @field_validator("rubric")
+    @classmethod
+    def unique_codes(cls, items: list[BankRubricItem]) -> list[BankRubricItem]:
+        if len({item.code.casefold() for item in items}) != len(items):
+            raise ValueError("Mã mục barem trong một câu không được trùng")
+        return items
+
+    def row(self) -> dict:
+        return {**self.model_dump(exclude={"rubric"}), "rubric": [item.model_dump(mode="json") for item in self.rubric]}
 
 
 class SetInput(Input):
     title: str = Field(min_length=1, max_length=160)
     description: str = Field(default="", max_length=4000)
-    questions: list[QuestionInput] = Field(default_factory=list, max_length=100)
+    questions: list[QuestionInput] = Field(default_factory=list, max_length=MAX_BANK_QUESTIONS)
 
 
 @router.get("/me")
@@ -174,7 +193,7 @@ def create_question_set(data: SetInput, actor: Teacher, db: Database):
     ))
     if data.questions:
         db.execute(insert(questions), [
-            {"id": uuid4(), "set_id": set_id, "position": position, **item.model_dump()}
+            {"id": uuid4(), "set_id": set_id, "position": position, **item.row()}
             for position, item in enumerate(data.questions, start=1)
         ])
     return get_question_set(set_id, actor, db)
