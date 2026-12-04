@@ -1,0 +1,10 @@
+.git
+.deps
+.submission-data
+**/.env*
+**/.venv
+**/node_modules
+**/.next
+**/__pycache__
+**/*.docx
+**/*.sqlite3

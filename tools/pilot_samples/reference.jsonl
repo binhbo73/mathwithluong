@@ -1,0 +1,3 @@
+{"case_id":"demo-a","score":"2.00","passed":true,"formulas":{"q1-step1":"x=1"},"question_pages":{"q1":[1]},"rubric_items":{"q1:A":true,"q1:B":true}}
+{"case_id":"demo-b","score":"0.50","passed":false,"formulas":{"q1-step1":"x=2"},"question_pages":{"q1":[2]},"rubric_items":{"q1:A":true,"q1:B":false}}
+{"case_id":"demo-c","score":"1.25","passed":true,"formulas":{"q1-step1":"2x=6"},"question_pages":{"q1":[1]},"rubric_items":{"q1:A":true,"q1:B":false}}

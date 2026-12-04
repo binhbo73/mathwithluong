@@ -1,0 +1,12 @@
+__pycache__/
+.deps/
+.submission-data/
+deploy/.env.pilot*
+.venv/
+node_modules/
+.next/
+next-env.d.ts
+.npm-cache/
+*.sqlite3
+.env
+.env.local

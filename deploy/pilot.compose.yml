@@ -1,0 +1,56 @@
+x-backend: &backend
+  image: mathwithluong-pilot-api
+  build:
+    context: ..
+    dockerfile: deploy/api.Dockerfile
+  environment:
+    CELERY_BROKER_URL: redis://redis:6379/0
+    SUBMISSION_LOCAL_DIRECTORY: /data/submissions
+
+services:
+  api:
+    <<: *backend
+    env_file: "${PILOT_API_ENV_FILE:-.env.pilot.api}"
+    volumes:
+      - submissions:/data/submissions
+    ports:
+      - "127.0.0.1:${PILOT_API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=3).close()"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+  worker:
+    <<: *backend
+    env_file: "${PILOT_WORKER_ENV_FILE:-.env.pilot.worker}"
+    volumes:
+      - submissions:/data/submissions
+    command: ["python", "-m", "celery", "-A", "workers.grading.worker:app", "worker", "-Q", "grading", "--concurrency=2", "--loglevel=INFO"]
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+  dispatcher:
+    <<: *backend
+    env_file: "${PILOT_DISPATCH_ENV_FILE:-.env.pilot.dispatch}"
+    command: ["python", "-m", "workers.grading.dispatch"]
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - broker:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  broker:
+  submissions:
