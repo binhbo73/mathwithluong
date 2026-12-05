@@ -5,7 +5,7 @@ import { Icon } from "../icons";
 import { errorLabels } from "./resources";
 import { Badge, EmptyState, PageHeader, Tabs } from "./ui";
 import { request } from "./request";
-import { MathText, PromptText } from "./math-text";
+import { MathText, PromptText, TranscriptText } from "./math-text";
 
 type Candidate = {
   id: string; title: string; class_name: string; student_id: string; attempt_no: number; status: string;
@@ -347,7 +347,7 @@ function ReviewEditor({ token, detail, applied, returned, regraded }: {
                 const transcript = ai?.transcript;
                 return transcript ? <details className="transcript">
                   <summary>Bài làm AI đọc được{transcript.includes("[?]") ? " · có chỗ không đọc được [?]" : ""}</summary>
-                  <pre>{transcript}</pre>
+                  <TranscriptText text={transcript} />
                 </details> : null;
               })()}
               <label className="rv-comment">Nhận xét, hướng dẫn cho học sinh (tuỳ chọn)

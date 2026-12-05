@@ -2039,3 +2039,9 @@ tr[data-waiting] { cursor: default; opacity: .75; }
   .se-layout { grid-template-columns: minmax(0, 1fr); }
   .se-source { position: static; max-height: none; }
 }
+
+/* Bài làm máy đọc được: công thức được vẽ, từng dòng một */
+.transcript-body { margin: .4rem 0; padding: .6rem .75rem; border-radius: 8px; background: #f8f8f8; border: 1px solid var(--line); display: grid; gap: .3rem; overflow-x: auto; }
+.transcript-line { min-height: 1.4em; line-height: 1.7; }
+.transcript-line .math-text { white-space: normal; }
+mark.unreadable { padding: 0 .2rem; border-radius: 4px; background: #fde68a; color: #92400e; font-weight: 700; }

@@ -1,6 +1,6 @@
 "use client";
 
-import { MathText } from "./math-text";
+import { MathText, TranscriptText } from "./math-text";
 
 export type StudyNotes = {
   formulas: { name: string; latex: string; note: string }[];
@@ -67,7 +67,7 @@ export function QuestionResultCard({ question, reveal }: { question: QuestionRes
     {reveal && question.answer_key && <p className="result-answer"><b>Đáp án:</b> <MathText text={question.answer_key} /></p>}
     {question.transcript && <details className="transcript">
       <summary>Máy đã đọc bài em như sau</summary>
-      <pre>{question.transcript}</pre>
+      <TranscriptText text={question.transcript} />
       <p className="muted">Nếu máy đọc sai chữ của em, hãy báo thầy cô. Dấu [?] là chỗ máy không đọc được.</p>
     </details>}
     {question.study_notes ? <details className="study-notes-box" open={!full}>

@@ -53,6 +53,29 @@ export function cleanPrompt(text: string): string {
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim() || text;
 }
 
+/**
+ * Dòng bài làm AI chép lại mà quên bọc công thức trong $…$ (ví dụ "\Leftrightarrow x = 2" hay "x^2 - 5x + 6 = 0"):
+ * dòng không có chữ tiếng Việt nhưng có lệnh LaTeX hoặc mũ/chỉ số thì coi cả dòng là công thức.
+ */
+function wrapBareMath(line: string): string {
+  const text = line.trim();
+  if (!text || text.includes("$") || /\\\(|\\\[/.test(text)) return line;
+  if (/[À-ỹ]/.test(text) || /[a-zA-Z]{4,}/.test(text.replace(/\\[a-zA-Z]+/g, ""))) return line;
+  return /\\[a-zA-Z]+|[\^_]/.test(text) ? `$${text}$` : line;
+}
+
+/** Bài làm máy đọc được: giữ từng dòng, vẽ công thức, tô chỗ máy không đọc được [?]. */
+export function TranscriptText({ text }: { text: string }) {
+  const lines = text.split("\n");
+  return <div className="transcript-body">{lines.map((line, index) => <div key={index} className="transcript-line">
+    {line.split("[?]").map((part, at) => <span key={at}>
+      {at > 0 && <mark className="unreadable" title="Máy không đọc được chỗ này">[?]</mark>}
+      {part && <MathText text={wrapBareMath(part)} />}
+    </span>)}
+    {!line && <br />}
+  </div>)}</div>;
+}
+
 /** Đề một câu: đã dọn chữ thừa và vẽ công thức. */
 export function PromptText({ text }: { text: string }) {
   return <MathText text={cleanPrompt(text)} />;
