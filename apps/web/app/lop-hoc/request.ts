@@ -70,3 +70,18 @@ export async function uploadForBlob(token: string, path: string, file: File, sig
   if (!response.ok) await readResponse(response);
   return response.blob();
 }
+
+let jobsRunning = false;
+let jobsFinished = 0;
+
+/**
+ * Nhờ máy chủ chạy việc ngầm (AI chấm bài, đọc đề, soạn công thức). Trên Vercel không có tiến trình nền nên
+ * trang đang chờ kết quả gọi hàm này; mỗi lúc chỉ một yêu cầu, cách nhau ít nhất 15 giây, lỗi thì bỏ qua.
+ */
+export function kickJobs(token: string) {
+  if (jobsRunning || Date.now() - jobsFinished < 15_000) return;
+  jobsRunning = true;
+  fetch("/api/backend/jobs/kick", { method: "POST", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" })
+    .catch(() => undefined)
+    .finally(() => { jobsRunning = false; jobsFinished = Date.now(); });
+}

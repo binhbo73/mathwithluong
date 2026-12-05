@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import type { Quality } from "./image-quality";
 import { UploadProblem, prepareUpload, rotateUpload, type Prepared } from "./prepare-upload";
-import { request } from "./request";
+import { kickJobs, request } from "./request";
 import { MathText } from "./math-text";
 import { QuestionResultCard, type QuestionResult } from "./result-detail";
 import { ResourceList, type Resource } from "./resources";
@@ -154,7 +154,9 @@ export function Submission({ token, assignmentId, maxAttempts, allowLate, dueAt 
   const awaiting = attempts.some((attempt) => attempt.status === "review" || attempt.status === "graded");
   useEffect(() => {
     if (!pending && !awaiting) return;
+    if (pending) kickJobs(token);
     const timer = window.setInterval(() => {
+      if (pending) kickJobs(token);
       request<Attempt[]>(token, path).then(setAttempts).catch(() => undefined);
     }, pending ? 10_000 : 30_000);
     return () => window.clearInterval(timer);

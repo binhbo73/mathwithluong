@@ -203,6 +203,28 @@ class SetImportTests(unittest.TestCase):
             self.call("POST", f"/assignments/{assignment['id']}/publish", json={"expected_revision": 1})
         enqueue.assert_called_once_with(UUID(set_id))
 
+    def test_serverless_mode_defers_notes_to_the_jobs_endpoint(self):
+        set_id = self.ready_set()
+        question_id = self.call("GET", f"/question-sets/{set_id}")["questions"][0]["id"]
+        room = self.call("POST", "/classes", 201, json={"name": "9C", "school_year": "2026-2027"})
+        assignment = self.call("POST", "/assignments", 201, json={
+            "class_id": room["id"], "title": "Bài 3", "open_at": "2020-01-01T00:00:00Z",
+            "due_at": "2099-01-01T00:00:00Z", "pass_score": "1",
+            "questions": [{"question_id": question_id, "items": [{"code": "A", "description": "Đúng", "points": "2"}]}],
+        })
+        replies = [{"index": 1, "concepts": ["Phương trình bậc nhất"]}, {"index": 2, "concepts": ["Phép cộng"]}]
+        with patch.dict(os.environ, {"IMPORT_AI": "gemini", "GEMINI_API_KEY": "key", "JOBS_INLINE": "1",
+                                     "JOBS_SECRET": "s" * 32}),                 patch("apps.api.study_notes.call", return_value=replies) as call:
+            self.call("POST", f"/assignments/{assignment['id']}/publish", json={"expected_revision": 1})
+            call.assert_not_called()  # yêu cầu giao bài không phải chờ AI
+            self.assertEqual(self.call("GET", f"/question-sets/{set_id}")["notes_status"], "pending")
+            self.assertEqual(self.client.post("/jobs/kick").status_code, 401)  # chưa đăng nhập
+            self.assertEqual(self.client.post("/jobs/run", headers={"Authorization": "Bearer sai"}).status_code, 401)
+            done = self.client.post("/jobs/run", headers={"Authorization": f"Bearer {'s' * 32}"}).json()
+            self.assertEqual(done["notes"], 1)
+            self.assertEqual(self.call("POST", "/jobs/kick", actor="student")["notes"], 0)
+        self.assertEqual(self.call("GET", f"/question-sets/{set_id}")["notes_status"], "ready")
+
     def test_teacher_edits_reorders_adds_and_removes_questions(self):
         set_id = self.ready_set()
         first, second = self.call("GET", f"/question-sets/{set_id}")["questions"]

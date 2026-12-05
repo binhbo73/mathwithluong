@@ -1,0 +1,28 @@
+name: Việc ngầm (AI chấm bài, đọc đề)
+
+# API trên Vercel không có tiến trình nền: lịch này gọi /jobs/run để chấm các bài còn chờ khi không ai mở trang.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: jobs
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Gọi API chạy việc ngầm
+        env:
+          JOBS_SECRET: ${{ secrets.JOBS_SECRET }}
+          API_URL: ${{ vars.API_URL || 'https://apigioitoancungluong.vercel.app' }}
+        run: |
+          if [ -z "$JOBS_SECRET" ]; then
+            echo "::warning::Chưa đặt secret JOBS_SECRET nên bỏ qua."
+            exit 0
+          fi
+          curl --fail-with-body --silent --show-error --max-time 300 -X POST \
+            -H "Authorization: Bearer $JOBS_SECRET" "$API_URL/jobs/run"

@@ -8,6 +8,7 @@ from tempfile import NamedTemporaryFile
 from uuid import UUID
 
 import boto3
+import httpx
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException
@@ -163,8 +164,77 @@ class R2Storage:
             raise HTTPException(503, "Kho tệp tạm thời gián đoạn") from error
 
 
-def storage() -> LocalStorage | R2Storage:
+@lru_cache
+def supabase_client(url: str, key: str) -> httpx.Client:
+    return httpx.Client(
+        base_url=f"{url.rstrip('/')}/storage/v1",
+        headers={"apikey": key, "Authorization": f"Bearer {key}"},
+        timeout=httpx.Timeout(30, connect=5),
+    )
+
+
+@dataclass(frozen=True)
+class SupabaseStorage:
+    """Kho tệp Supabase Storage (bucket riêng tư), gọi bằng secret key của máy chủ."""
+
+    url: str
+    key: str
+    bucket: str
+
+    @property
+    def client(self) -> httpx.Client:
+        return supabase_client(self.url, self.key)
+
+    def call(self, method: str, path: str, **kwargs) -> httpx.Response:
+        try:
+            response = self.client.request(method, path, **kwargs)
+        except httpx.HTTPError as error:
+            raise HTTPException(503, "Kho tệp tạm thời gián đoạn") from error
+        if response.status_code in (400, 404) and "not found" in response.text.lower():
+            raise HTTPException(409, "Có tệp chưa được tải lên")
+        if response.status_code >= 400:
+            raise HTTPException(503, "Kho tệp tạm thời gián đoạn")
+        return response
+
+    def delete(self, key: str) -> None:
+        self.call("DELETE", f"/object/{self.bucket}", json={"prefixes": [key]})
+
+    def delete_sealed(self, submission_id: UUID) -> None:
+        prefix = f"sealed/{submission_id}"
+        while True:
+            entries = self.call("POST", f"/object/list/{self.bucket}", json={
+                "prefix": prefix, "limit": 1000, "offset": 0,
+            }).json()
+            keys = [f"{prefix}/{entry['name']}" for entry in entries if entry.get("id")]
+            if not keys:
+                return
+            self.call("DELETE", f"/object/{self.bucket}", json={"prefixes": keys})
+
+    def presign(self, file_id: UUID, mime: str, size: int) -> str:
+        signed = self.call("POST", f"/object/upload/sign/{self.bucket}/{staging_key(file_id)}",
+                           headers={"x-upsert": "true"}).json()
+        return f"{self.url.rstrip('/')}/storage/v1{signed['url']}"
+
+    def get_uploaded(self, file_id: UUID, size: int) -> bytes:
+        return self.read(staging_key(file_id), size)
+
+    def read(self, key: str, size: int, *, exact: bool = True) -> bytes:
+        content = self.call("GET", f"/object/authenticated/{self.bucket}/{key}").content
+        if exact or len(content) > size:
+            check_size(len(content), size)
+        return content
+
+    def put(self, key: str, content: bytes, mime: str) -> None:
+        self.call("POST", f"/object/{self.bucket}/{key}", content=content,
+                  headers={"Content-Type": mime, "x-upsert": "true"})
+
+
+def storage() -> LocalStorage | R2Storage | SupabaseStorage:
     provider = os.getenv("SUBMISSION_STORAGE")
+    if provider == "supabase":
+        url, key = os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SECRET_KEY", "")
+        if url and key:
+            return SupabaseStorage(url, key, os.getenv("SUBMISSION_BUCKET", "submissions"))
     if provider == "local":
         path = os.getenv("SUBMISSION_LOCAL_DIRECTORY")
         secret = os.getenv("SUBMISSION_SIGNING_SECRET", "")

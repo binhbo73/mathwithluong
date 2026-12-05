@@ -9,7 +9,11 @@ from sqlalchemy.engine import Connection, Engine
 
 @lru_cache
 def database_engine(url: str) -> Engine:
-    return create_engine(url, pool_pre_ping=True)
+    options = {}
+    # Pooler chế độ transaction của Supabase (cổng 6543) không giữ được prepared statement giữa các giao dịch.
+    if url.startswith("postgresql") and ":6543/" in url:
+        options["connect_args"] = {"prepare_threshold": None}
+    return create_engine(url, pool_pre_ping=True, **options)
 
 
 def transaction() -> Iterator[Connection]:

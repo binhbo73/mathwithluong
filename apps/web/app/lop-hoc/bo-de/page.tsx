@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { Icon } from "../../icons";
 import { useData, type QuestionSet } from "../data";
-import { request } from "../request";
+import { kickJobs, request } from "../request";
 import { MathText, PromptText } from "../math-text";
 import { StudyNotesView } from "../result-detail";
 import { OriginalFile } from "../source-view";
@@ -44,9 +44,10 @@ function QuestionBank() {
   // Bộ đề đang phân tích ngầm: cập nhật danh sách mỗi 5 giây cho tới khi xong.
   useEffect(() => {
     if (!processing) return;
-    const timer = window.setInterval(() => { void reloadSets().catch(() => undefined); }, 5000);
+    kickJobs(token);
+    const timer = window.setInterval(() => { kickJobs(token); void reloadSets().catch(() => undefined); }, 5000);
     return () => window.clearInterval(timer);
-  }, [processing, reloadSets]);
+  }, [processing, reloadSets, token]);
 
   function reanalyse(set: QuestionSet) {
     setRetrying(set.id);

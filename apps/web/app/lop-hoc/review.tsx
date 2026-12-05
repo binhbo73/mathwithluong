@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Icon } from "../icons";
 import { errorLabels } from "./resources";
 import { Badge, EmptyState, PageHeader, Tabs } from "./ui";
-import { request } from "./request";
+import { kickJobs, request } from "./request";
 import { MathText, PromptText, TranscriptText } from "./math-text";
 
 type Candidate = {
@@ -404,6 +404,7 @@ function ReviewEditor({ token, detail, applied, returned, regraded }: {
 export function ReviewQueue({ token }: { token: string }) {
   const [mode, setMode] = useState<"pending" | "approved">("pending");
   const [queue, setQueue] = useState<Queue>({ items: [], next_offset: null });
+  const grading = queue.items.some((item) => item.status === "queued" || item.status === "grading");
   const [offset, setOffset] = useState(0);
   const [detail, setDetail] = useState<Review | null>(null);
   const [selected, setSelected] = useState<Candidate | null>(null);
@@ -422,11 +423,13 @@ export function ReviewQueue({ token }: { token: string }) {
   // Bài mới chấm xong (hoặc máy chấm không đọc được, chuyển giáo viên chấm tay) tự hiện trong danh sách chờ duyệt.
   useEffect(() => {
     if (mode !== "pending" || detail) return;
+    if (grading) kickJobs(token);
     const timer = window.setInterval(() => {
+      if (grading) kickJobs(token);
       request<Queue>(token, queuePath).then(setQueue).catch(() => undefined);
     }, 20_000);
     return () => window.clearInterval(timer);
-  }, [mode, detail, token, queuePath]);
+  }, [mode, detail, token, queuePath, grading]);
 
   function open(candidate: Candidate) {
     setBusy(true);

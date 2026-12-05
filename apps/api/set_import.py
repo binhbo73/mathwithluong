@@ -32,6 +32,7 @@ from .catalog_schema import classes, question_set_sources, question_sets, questi
 from .database import Database, database_engine
 from .document_import import ImportFailed, OCRBusy, read_document
 from .imports import read_body
+from .jobs import inline
 
 
 logger = logging.getLogger(__name__)
@@ -340,7 +341,9 @@ def prepare_notes(set_id: UUID) -> None:
 
 
 def enqueue(set_id: UUID) -> None:
-    executor.submit(run, set_id)
+    # Trên Vercel không có luồng nền sống sau khi trả lời: bộ đề đã ở trạng thái "processing", /jobs sẽ đọc nó.
+    if not inline():
+        executor.submit(run, set_id)
 
 
 def ensure_notes(question_ids, db) -> None:
@@ -353,11 +356,15 @@ def ensure_notes(question_ids, db) -> None:
         (question_sets.c.notes_status.is_(None)) | (question_sets.c.notes_status != "pending"),
     ).distinct())
     for set_id in missing:
-        enqueue_notes(set_id)
+        if inline():  # Không giữ yêu cầu chờ AI: đánh dấu để /jobs soạn sau.
+            db.execute(update(question_sets).where(question_sets.c.id == set_id).values(notes_status="pending"))
+        else:
+            enqueue_notes(set_id)
 
 
 def enqueue_notes(set_id: UUID) -> None:
-    executor.submit(prepare_notes, set_id)
+    if not inline():  # Trên Vercel: notes_status đã là "pending", /jobs sẽ soạn.
+        executor.submit(prepare_notes, set_id)
 
 
 _resumed = threading.Lock()
@@ -365,6 +372,8 @@ _resumed = threading.Lock()
 
 def resume_stale(db) -> None:
     """Chạy lại các lượt phân tích bị bỏ dở (API khởi động lại giữa chừng) khi lease đã hết."""
+    if inline():  # Trên Vercel, /jobs chạy lại các lượt này.
+        return
     if not _resumed.acquire(blocking=False):
         return
     try:

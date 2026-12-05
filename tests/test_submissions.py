@@ -28,7 +28,7 @@ from apps.api.grading_schema import grading_examples, grading_runs
 from apps.api.main import app
 from apps.api.submission_schema import grading_jobs, submission_files, submissions
 from apps.api.submission_scan import scan_upload
-from apps.api.submission_storage import LocalStorage, R2Storage
+from apps.api.submission_storage import LocalStorage, R2Storage, SupabaseStorage
 from workers.grading.dispatch import QUEUE_NAME, TASK_NAME, dispatch_one, enqueue
 from workers.grading.providers import Extraction, ProviderError, ProviderOutput
 from workers.grading import examples as example_search
@@ -863,6 +863,50 @@ class R2SigningTests(unittest.TestCase):
         self.assertIn(f"/private-bucket/staging/{file_id}", parsed.path)
         self.assertEqual(query["X-Amz-Expires"], ["300"])
         self.assertEqual(query["X-Amz-SignedHeaders"], ["content-length;content-type;host"])
+
+
+class SupabaseStorageTests(unittest.TestCase):
+    def test_presign_read_and_delete_use_the_private_bucket(self):
+        import json
+
+        import httpx
+
+        stored = {}
+
+        def handle(request):
+            path = request.url.path.removeprefix("/storage/v1")
+            self.assertEqual(request.headers["apikey"], "secret")
+            if path.startswith("/object/upload/sign/"):
+                return httpx.Response(200, json={"url": path + "?token=abc"})
+            if request.method == "POST" and path.startswith("/object/bucket/"):
+                stored[path.removeprefix("/object/bucket/")] = request.content
+                return httpx.Response(200, json={})
+            if path.startswith("/object/authenticated/bucket/"):
+                key = path.removeprefix("/object/authenticated/bucket/")
+                return httpx.Response(200, content=stored[key]) if key in stored else httpx.Response(
+                    400, json={"error": "not_found", "message": "Object not found"})
+            if request.method == "DELETE":
+                for key in json.loads(request.content)["prefixes"]:
+                    stored.pop(key, None)
+                return httpx.Response(200, json=[])
+            return httpx.Response(500)
+
+        client = httpx.Client(base_url="https://project.supabase.co/storage/v1", headers={"apikey": "secret"},
+                              transport=httpx.MockTransport(handle))
+        store = SupabaseStorage("https://project.supabase.co", "secret", "bucket")
+        file_id = uuid4()
+        with patch("apps.api.submission_storage.supabase_client", return_value=client):
+            url = store.presign(file_id, "image/png", 4)
+            self.assertEqual(url, f"https://project.supabase.co/storage/v1/object/upload/sign/bucket/staging/{file_id}?token=abc")
+            store.put(f"staging/{file_id}", b"abcd", "image/png")
+            self.assertEqual(store.get_uploaded(file_id, 4), b"abcd")
+            with self.assertRaises(HTTPException) as short:
+                store.get_uploaded(file_id, 5)
+            self.assertEqual(short.exception.status_code, 422)
+            store.delete(f"staging/{file_id}")
+            with self.assertRaises(HTTPException) as missing:
+                store.get_uploaded(file_id, 4)
+            self.assertEqual(missing.exception.status_code, 409)
 
 
 class ScanTests(unittest.TestCase):

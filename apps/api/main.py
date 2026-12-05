@@ -12,6 +12,7 @@ from .learning import router as learning_router
 from .operations import request_log, router as operations_router
 from .privacy import router as privacy_router
 from .report import router as report_router
+from .jobs import router as jobs_router
 from .reviews import router as reviews_router
 from .set_import import resume_stale, router as set_import_router
 from .submissions import router as submissions_router
@@ -31,6 +32,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="Học toán cùng anh Lương", lifespan=lifespan)
 app.include_router(set_import_router)
+app.include_router(jobs_router)
 app.include_router(router)
 app.include_router(classroom_router)
 app.include_router(assignments_router)
