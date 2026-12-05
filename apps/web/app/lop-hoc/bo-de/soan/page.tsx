@@ -301,7 +301,7 @@ export default function CreateQuestionSet() {
 
   return <div className="form create-set">
     <PageHeader title="Soạn bộ đề chi tiết" back={{ href: "/lop-hoc/bo-de", label: "Bộ đề" }}
-      description="Soạn tay từng câu, hoặc đọc tệp rồi xem và sửa từng câu ngay trên tờ đề trước khi lưu. Muốn nhanh, dùng “Tạo bộ đề” để hệ thống phân tích ngầm." />
+      description="Thêm câu hỏi thủ công hoặc đọc từ tệp, rồi kiểm tra đề và barem trước khi lưu." />
     {error && <p className="form-error" role="alert">{error}</p>}
 
     <div className="create-top">
@@ -365,8 +365,8 @@ export default function CreateQuestionSet() {
     <section className="card preview-card">
       <header className="card-head padded">
         <div><h2>3. Xem trước bộ đề</h2>
-          <p>{questionFile ? "Chuyển tab để đối chiếu bộ đề hệ thống đọc được với tệp gốc. Bấm “Xem gốc” ở một câu để mở tệp đề đúng chỗ câu đó; bấm “Sửa” để sửa ngay tại chỗ."
-            : "Bộ đề hiện đúng như học sinh và giáo viên sẽ thấy, kể cả công thức. Bấm “Sửa” ở mỗi câu để sửa ngay tại chỗ."}</p></div>
+          <p>{questionFile ? "Dùng “Xem gốc” để đối chiếu từng câu với tệp đã tải lên."
+            : "Kiểm tra cách hiển thị đề bài, đáp án và công thức."}</p></div>
       </header>
       {viewTabs.length > 1 && <div className="preview-tabs">
         <Tabs label="Nội dung đang xem" value={view} onChange={(value) => setView(value as View)} items={viewTabs} />

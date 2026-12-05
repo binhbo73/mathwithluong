@@ -160,20 +160,21 @@ function QuestionBank() {
           text="Soạn bộ đề trực tiếp hoặc nhập từ tệp Word, Excel, PDF có sẵn."
           action={<Link className="action" href="/lop-hoc/bo-de/tao"><Icon name="plus" />Tạo bộ đề</Link>} />
           : !visibleSets.length ? <EmptyState icon="search" title="Không tìm thấy bộ đề phù hợp" />
-          : <div className="table-wrap"><table className="table clickable">
-            <thead><tr><th>Tên bộ đề</th><th>Trạng thái</th><th>Mô tả</th><th aria-label="Thao tác" /></tr></thead>
-            <tbody>{visibleSets.map((set) => <tr key={set.id} onClick={() => open(set)} tabIndex={0}
-              onKeyDown={(event) => { if (event.key === "Enter") open(set); }}>
-              <td><span className="cell-title"><span className="row-icon"><Icon name="book" width={18} height={18} /></span>{set.title}</span></td>
-              <td className="nowrap">{statusBadge(set)}</td>
-              <td className="muted clamp">{set.status === "failed" ? set.import_error : set.description || "—"}</td>
-              <td className="cell-end nowrap" onClick={(event) => event.stopPropagation()}>
+          : <div className="table-wrap"><table aria-label="Bộ đề" role="table" className="table table-stacked clickable">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader">Tên bộ đề</th><th role="columnheader">Trạng thái</th><th role="columnheader">Mô tả</th><th role="columnheader" aria-label="Thao tác" /></tr></thead>
+            <tbody role="rowgroup">{visibleSets.map((set) => <tr role="row" key={set.id} onClick={() => open(set)} tabIndex={0}
+              onKeyDown={(event) => { if (event.target === event.currentTarget && event.key === "Enter") open(set); }}>
+              <td role="cell"><button type="button" className="cell-title cell-trigger" onClick={(event) => { event.stopPropagation(); void open(set); }}>
+                <span className="row-icon"><Icon name="book" width={18} height={18} /></span>{set.title}</button></td>
+              <td role="cell" data-label="Trạng thái" className="nowrap">{statusBadge(set)}</td>
+              <td role="cell" data-label="Mô tả" className="muted clamp">{set.status === "failed" ? set.import_error : set.description || "—"}</td>
+              <td role="cell" className="cell-end nowrap" onClick={(event) => event.stopPropagation()}>
                 {set.status === "ready" && <Link className="icon-button subtle" href={`/lop-hoc/bo-de/sua?id=${set.id}`}
                   aria-label={`Sửa ${set.title}`} title="Sửa bộ đề"><Icon name="edit" width={17} height={17} /></Link>}
                 <button type="button" className="icon-button subtle danger" aria-label={`Xoá ${set.title}`} title="Xoá bộ đề"
                   disabled={retrying === set.id || set.status === "processing"} onClick={() => deleteSet(set)}>
                   <Icon name="trash" width={17} height={17} /></button>
-                {opening === set.id ? <span className="spinner dark" /> : <Icon name="chevron-right" width={18} height={18} />}
+                {opening === set.id && <span className="spinner dark" aria-label="Đang mở bộ đề" />}
               </td>
             </tr>)}</tbody>
           </table></div>
@@ -181,13 +182,13 @@ function QuestionBank() {
         text="Chủ đề giúp gắn câu hỏi và gợi ý tài liệu ôn tập theo đúng phần học sinh còn yếu."
         action={<button type="button" onClick={() => { setEditingTopic(null); setTopicOpen(true); }}><Icon name="plus" />Thêm chủ đề</button>} />
         : !visibleTopics.length ? <EmptyState icon="search" title="Không tìm thấy chủ đề phù hợp" />
-        : <div className="table-wrap"><table className="table">
-          <thead><tr><th>Chủ đề</th><th>Mã</th><th>Khối</th><th aria-label="Thao tác" /></tr></thead>
-          <tbody>{visibleTopics.map((topic) => <tr key={topic.id}>
-            <td><span className="cell-title"><span className="row-icon"><Icon name="layers" width={18} height={18} /></span>{topic.name}</span></td>
-            <td><code>{topic.slug}</code></td>
-            <td><Badge tone="red">Khối {topic.grade_level}</Badge></td>
-            <td className="cell-end nowrap">
+        : <div className="table-wrap"><table aria-label="Chủ đề" role="table" className="table table-stacked">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader">Chủ đề</th><th role="columnheader">Mã</th><th role="columnheader">Khối</th><th role="columnheader" aria-label="Thao tác" /></tr></thead>
+          <tbody role="rowgroup">{visibleTopics.map((topic) => <tr role="row" key={topic.id}>
+            <td role="cell"><span className="cell-title"><span className="row-icon"><Icon name="layers" width={18} height={18} /></span>{topic.name}</span></td>
+            <td role="cell" data-label="Mã chủ đề"><code>{topic.slug}</code></td>
+            <td role="cell" data-label="Khối lớp"><Badge tone="red">Khối {topic.grade_level}</Badge></td>
+            <td role="cell" className="cell-end nowrap">
               <button type="button" className="icon-button subtle" aria-label={`Sửa ${topic.name}`} title="Sửa chủ đề"
                 onClick={() => { setEditingTopic(topic); setTopicOpen(true); }}><Icon name="edit" width={17} height={17} /></button>
               <button type="button" className="icon-button subtle danger" aria-label={`Xoá ${topic.name}`} title="Xoá chủ đề"

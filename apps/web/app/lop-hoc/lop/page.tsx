@@ -59,14 +59,14 @@ function ClassesPage() {
         title={teacher ? "Chưa có lớp nào" : "Bạn chưa tham gia lớp nào"}
         text={teacher ? "Tạo lớp đầu tiên để nhận mã tham gia gửi cho học sinh." : "Nhập mã tham gia giáo viên đã gửi để vào lớp."}
         action={action} /> : !rows.length ? <EmptyState icon="search" title="Không tìm thấy lớp phù hợp" /> :
-        <div className="table-wrap"><table className="table">
-          <thead><tr><th>Tên lớp</th><th>Năm học</th>{teacher && <th>Mã tham gia</th>}</tr></thead>
-          <tbody>{rows.map((room) => <tr key={room.id}>
-            <td><Link className="cell-title cell-link" href={`/lop-hoc/lop/chi-tiet?id=${room.id}`}>
+        <div className="table-wrap"><table aria-label="Danh sách lớp" role="table" className="table table-stacked">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader">Tên lớp</th><th role="columnheader">Năm học</th>{teacher && <th role="columnheader">Mã tham gia</th>}</tr></thead>
+          <tbody role="rowgroup">{rows.map((room) => <tr role="row" key={room.id}>
+            <td role="cell"><Link className="cell-title cell-link" href={`/lop-hoc/lop/chi-tiet?id=${room.id}`}>
               <span className="row-icon"><Icon name="users" width={18} height={18} /></span>{room.name}
               <Icon name="chevron-right" width={16} height={16} className="cell-chevron" /></Link></td>
-            <td>{room.school_year}</td>
-            {teacher && <td>{room.join_code && <span className="code-cell"><code>{room.join_code}</code><CopyButton text={room.join_code} label="Sao chép mã" /></span>}</td>}
+            <td role="cell" data-label="Năm học">{room.school_year}</td>
+            {teacher && <td role="cell" data-label="Mã tham gia">{room.join_code && <span className="code-cell"><code>{room.join_code}</code><CopyButton text={room.join_code} label="Sao chép mã" /></span>}</td>}
           </tr>)}</tbody>
         </table></div>}
     </section>

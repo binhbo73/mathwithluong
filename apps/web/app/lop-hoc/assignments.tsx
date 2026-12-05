@@ -108,7 +108,7 @@ export function Assignments({ token, teacher, classes, sets, initialOpen, startN
 
   // Mở sẵn bài theo đường dẫn (?mo=… hoặc ?tao=1) từ trang tổng quan.
   useEffect(() => {
-    if (loading || handled) return;
+    if (loading || handled || (startNew && teacher && !classes.length)) return;
     setHandled(true);
     if (startNew && teacher && classes.length) loadEditor(null);
     const target = initialOpen && rows.find((row) => row.id === initialOpen);
@@ -116,7 +116,7 @@ export function Assignments({ token, teacher, classes, sets, initialOpen, startN
     if ("draft" in target) openEditor(target);
     else setWorking(target);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, handled, classes.length]);
+  }, [loading, handled, classes.length, startNew, initialOpen, teacher]);
 
   async function run(operation: () => Promise<void>, success?: string) {
     setBusy(true);
@@ -343,15 +343,15 @@ export function Assignments({ token, teacher, classes, sets, initialOpen, startN
           text={classes.length ? "Chọn một bộ đề, đặt hạn nộp và barem để giao cho lớp." : "Hãy tạo lớp trước khi giao bài."}
           action={classes.length ? create : undefined} />
           : !list.length ? <EmptyState icon="search" title="Không có bài giao phù hợp" />
-          : <div className="table-wrap"><table className="table clickable">
-            <thead><tr><th>Tên bài</th><th>Lớp</th><th>Trạng thái</th><th>Hạn nộp</th><th aria-label="Thao tác" /></tr></thead>
-            <tbody>{list.map((row) => <tr key={row.id} tabIndex={0} onClick={() => openEditor(row)}
-              onKeyDown={(event) => { if (event.key === "Enter") openEditor(row); }}>
-              <td><span className="cell-title"><span className="row-icon"><Icon name="clipboard" width={18} height={18} /></span>{row.draft.title || "Chưa đặt tên"}</span></td>
-              <td>{className(row.class_id)}</td>
-              <td>{status(row)}</td>
-              <td className="nowrap">{formatTime(row.draft.due_at)}</td>
-              <td className="cell-end nowrap" onClick={(event) => event.stopPropagation()}>
+          : <div className="table-wrap"><table aria-label="Bài giao" role="table" className="table table-stacked clickable">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader">Tên bài</th><th role="columnheader">Lớp</th><th role="columnheader">Trạng thái</th><th role="columnheader">Hạn nộp</th><th role="columnheader" aria-label="Thao tác" /></tr></thead>
+            <tbody role="rowgroup">{list.map((row) => <tr role="row" key={row.id} tabIndex={0} onClick={() => openEditor(row)}
+              onKeyDown={(event) => { if (event.target === event.currentTarget && event.key === "Enter") openEditor(row); }}>
+              <td role="cell"><span className="cell-title"><span className="row-icon"><Icon name="clipboard" width={18} height={18} /></span>{row.draft.title || "Chưa đặt tên"}</span></td>
+              <td role="cell" data-label="Lớp">{className(row.class_id)}</td>
+              <td role="cell" data-label="Trạng thái">{status(row)}</td>
+              <td role="cell" data-label="Hạn nộp" className="nowrap">{formatTime(row.draft.due_at)}</td>
+              <td role="cell" className="cell-end nowrap" onClick={(event) => event.stopPropagation()}>
                 <button type="button" className="icon-button subtle" aria-label={`Sửa ${row.draft.title}`} title="Sửa bài giao"
                   onClick={() => openEditor(row)}><Icon name="edit" width={17} height={17} /></button>
                 <button type="button" className="icon-button subtle danger" aria-label={`Xoá ${row.draft.title}`} title="Xoá bài giao"

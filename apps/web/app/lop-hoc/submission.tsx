@@ -360,12 +360,14 @@ export function Submission({ token, assignmentId, maxAttempts, allowLate, dueAt 
       Lượt {attempt.attempt_no} · Barem {attempt.version_no} · {attemptStatus(attempt)}
       <StatusSteps status={attempt.status} />
       {attempt.status === "returned" && attempt.return_reason && <p className="return-note">Lời nhắn: {attempt.return_reason}</p>}
-      {attempt.files.length > 0 && <> · {attempt.files.length} tệp, {attempt.files.reduce((sum, file) => sum + file.page_count, 0)} trang</>}
+      {attempt.files.length > 0 && <p className="muted small-note">
+        {attempt.files.length} tệp · {attempt.files.reduce((sum, file) => sum + file.page_count, 0)} trang
+      </p>}
       {attempt.files.length > 0 && <SubmittedPages token={token} attempt={attempt}
         pages={attempt.files.reduce((total, file) => total + file.page_count, 0)} />}
       {["queued", "grading", "review"].includes(attempt.status) && !expired && <div className="attempt-actions">
         <button type="button" className="secondary" disabled={busy} onClick={() => void withdraw(attempt)}>
-          Sửa bài nộp (gửi lại bài mới)</button>
+          Thay bài đã nộp</button>
         <span className="muted">Được sửa khi bài chưa có điểm và còn hạn nộp.</span>
       </div>}
       {(attempt.status === "graded" || attempt.status === "approved") && !scores[attempt.id] && <p className="muted">
@@ -387,7 +389,7 @@ export function Submission({ token, assignmentId, maxAttempts, allowLate, dueAt 
         <ol className="result-list">{scores[attempt.id].questions.map((question) =>
           <QuestionResultCard key={question.question_id} question={question} reveal={Boolean(scores[attempt.id].reveal)} />)}</ol>
         {recommendations[attempt.id]?.length > 0 && <>
-          <p>Tài liệu học lại</p>
+          <p>Tài liệu ôn tập</p>
           <ResourceList token={token} items={recommendations[attempt.id]} />
         </>}
       </div>}
@@ -402,8 +404,8 @@ export function Submission({ token, assignmentId, maxAttempts, allowLate, dueAt 
       <form onSubmit={(event) => void submit(event)}>
         <fieldset disabled={busy || preparing}>
           <legend>Ảnh hoặc PDF bài làm</legend>
-          <details className="capture-tips" open={files.length === 0}>
-            <summary>Mẹo chụp bài để máy đọc đúng</summary>
+          <details className="capture-tips">
+            <summary>Cách chụp bài rõ nét</summary>
             <ul>
               <li>Đặt bài trên mặt bàn tối màu, chụp thẳng từ trên xuống, tờ giấy nằm trọn trong khung.</li>
               <li>Chụp ở chỗ sáng, tắt đèn flash, không để bóng tay hoặc điện thoại che chữ.</li>
@@ -423,7 +425,7 @@ export function Submission({ token, assignmentId, maxAttempts, allowLate, dueAt 
             {item.quality?.verdict === "bad" && <label className="check-label">
               <input type="checkbox" checked={Boolean(item.accepted)} onChange={(event) => setFiles((current) =>
                 current.map((selected) => selected.id === item.id ? { ...selected, accepted: event.target.checked } : selected))} />
-              Em đã xem lại, chữ trên ảnh vẫn đọc được, vẫn gửi ảnh này
+              Em xác nhận chữ trong ảnh vẫn đọc được và muốn gửi ảnh này.
             </label>}
             <div className="submission-file-actions">
               {item.file.type !== "application/pdf" && !item.uploadId && <>
@@ -437,7 +439,9 @@ export function Submission({ token, assignmentId, maxAttempts, allowLate, dueAt 
           </li>)}</ol>}
           {blocked && <p className="form-error" role="alert">Có ảnh chưa đạt. Hãy chụp lại, hoặc đánh dấu xác nhận vẫn gửi ảnh đó.</p>}
         </fieldset>
-        <button disabled={busy || preparing || files.length === 0 || blocked}>Gửi bài</button>
+        <button className="submission-send" disabled={busy || preparing || files.length === 0 || blocked}>
+          {busy ? "Đang gửi bài…" : "Nộp bài"}
+        </button>
       </form>)}
   </div>;
 }

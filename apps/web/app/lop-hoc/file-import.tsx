@@ -40,13 +40,15 @@ export function FileImport({ title, hint, disabled, busy, templates, onFile }: P
       <span className="dropzone-icon">{busy ? <span className="spinner" /> : <Icon name="upload" width={22} height={22} />}</span>
       <span className="dropzone-text">
         <strong>{busy ? `Đang đọc ${name}…` : title}</strong>
-        <span>{name && !busy ? `Đã chọn: ${name}` : hint}</span>
+        <span>{name && !busy ? name : hint}</span>
+        {!busy && !disabled && <span className="dropzone-action">{name ? "Đổi tệp" : "Chọn tệp"}</span>}
       </span>
       <input ref={input} id={id} type="file" disabled={disabled} onChange={(event) => pick(event.target.files?.[0])} />
     </label>
-    {templates && <p className="file-templates">Tệp mẫu: {templates.map((template, index) => <span key={template.href}>
-      {index > 0 && " · "}<a href={template.href} download>{template.label}</a>
-    </span>)}</p>}
+    {templates && <div className="file-templates" role="group" aria-label="Tệp mẫu">
+      {templates.map((template) => <a key={template.href} href={template.href} download>
+        <Icon name="download" width={14} height={14} />{template.label}</a>)}
+    </div>}
   </div>;
 }
 

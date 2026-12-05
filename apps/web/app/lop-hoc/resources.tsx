@@ -150,7 +150,7 @@ export function ResourceLibrary({ token, classes, topics }: {
     onClick={() => { setEditing(null); setKind("link"); setOpen(true); }}><Icon name="plus" />Thêm tài liệu</button>;
 
   return <>
-    <PageHeader title="Tài liệu học lại" actions={action}
+    <PageHeader title="Tài liệu ôn tập" actions={action}
       description="Video và liên kết ôn tập, tự gợi ý cho học sinh theo chủ đề và lỗi sai sau khi chấm." />
     <section className="card table-card">
       <div className="toolbar">
@@ -165,16 +165,16 @@ export function ResourceLibrary({ token, classes, topics }: {
         text={ready ? "Thêm video hoặc liên kết để học sinh ôn đúng phần còn yếu." : "Cần có ít nhất một lớp và một chủ đề trước khi thêm tài liệu."}
         action={ready ? action : undefined} />
         : !rows.length ? <EmptyState icon="search" title="Không tìm thấy tài liệu phù hợp" />
-        : <div className="table-wrap"><table className="table">
-          <thead><tr><th>Tài liệu</th><th>Chủ đề</th><th>Lớp</th><th>Lỗi gợi ý</th><th aria-label="Mở" /></tr></thead>
-          <tbody>{rows.map((item) => <tr key={item.id}>
-            <td><span className="cell-title"><span className="row-icon"><Icon name={item.kind === "video" ? "play" : "file"} width={18} height={18} /></span>{item.title}</span></td>
-            <td>{topicName(item.topic_id)}</td>
-            <td>{className(item.class_id)}</td>
-            <td>{item.error_code ? <Badge tone="amber">{errorLabels[item.error_code]}</Badge> : <span className="muted">Dùng chung</span>}</td>
-            <td className="cell-end nowrap">{item.kind === "link" && item.url
-              ? <a className="text-link" href={item.url} target="_blank" rel="noreferrer">Mở<Icon name="arrow" width={14} height={14} /></a>
-              : <button type="button" className="secondary small" onClick={() => void play(item)}><Icon name="play" width={16} height={16} />Xem</button>}
+        : <div className="table-wrap"><table aria-label="Tài liệu ôn tập" role="table" className="table table-stacked">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader">Tài liệu</th><th role="columnheader">Chủ đề</th><th role="columnheader">Lớp</th><th role="columnheader">Lỗi gợi ý</th><th role="columnheader" aria-label="Mở" /></tr></thead>
+          <tbody role="rowgroup">{rows.map((item) => <tr role="row" key={item.id}>
+            <td role="cell"><span className="cell-title"><span className="row-icon"><Icon name={item.kind === "video" ? "play" : "file"} width={18} height={18} /></span>{item.title}</span></td>
+            <td role="cell" data-label="Chủ đề">{topicName(item.topic_id)}</td>
+            <td role="cell" data-label="Lớp">{className(item.class_id)}</td>
+            <td role="cell" data-label="Lỗi thường gặp">{item.error_code ? <Badge tone="amber">{errorLabels[item.error_code]}</Badge> : <span className="muted">Dùng chung</span>}</td>
+            <td role="cell" className="cell-end nowrap">{item.kind === "link" && item.url
+              ? <a className="text-link" href={item.url} target="_blank" rel="noreferrer">Mở liên kết<Icon name="arrow" width={14} height={14} /></a>
+              : <button type="button" className="secondary small" onClick={() => void play(item)}><Icon name="play" width={16} height={16} />Xem video</button>}
               <button type="button" className="icon-button subtle" aria-label={`Sửa ${item.title}`} title="Sửa tài liệu"
                 onClick={() => startEdit(item)}><Icon name="edit" width={17} height={17} /></button>
               <button type="button" className="icon-button subtle danger" aria-label={`Xoá ${item.title}`} title="Xoá tài liệu"
@@ -184,10 +184,12 @@ export function ResourceLibrary({ token, classes, topics }: {
     </section>
 
     <Drawer open={open} onClose={() => { setOpen(false); setError(""); setEditing(null); }} title={editing ? "Sửa tài liệu" : "Thêm tài liệu"}
-      description="Tài liệu gắn với một lớp và một chủ đề; có thể chỉ gợi ý khi học sinh mắc một loại lỗi cụ thể."
+      description="Chọn lớp, chủ đề và lỗi cần ôn tập."
       footer={<>
         <button type="button" className="secondary" onClick={() => setOpen(false)}>Huỷ</button>
-        <button form="resource-form" disabled={busy} data-loading={busy || undefined}>{editing ? "Lưu thay đổi" : "Thêm tài liệu"}</button>
+        <button form="resource-form" disabled={busy} data-loading={busy || undefined}>
+          {busy ? "Đang lưu…" : editing ? "Lưu thay đổi" : "Thêm tài liệu"}
+        </button>
       </>}>
       <form id="resource-form" key={editing?.id ?? "new"} className="form" onSubmit={(event) => void add(event)}>
         {error && <p className="form-error" role="alert">{error}</p>}

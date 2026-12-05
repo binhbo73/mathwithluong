@@ -89,6 +89,6 @@ export const MathText = memo(function MathText({ text, className }: { text: stri
   return <span className={`math-text${className ? ` ${className}` : ""}`}>
     {pieces.map((piece, index) => !piece.math ? <span key={index}>{piece.text}</span>
       : piece.html === null ? <code key={index} className="math-error" title="Công thức chưa đúng cú pháp LaTeX">{piece.text}</code>
-      : <span key={index} className={piece.display ? "math-display" : undefined} dangerouslySetInnerHTML={{ __html: piece.html }} />)}
+      : <span key={index} className={piece.display ? "math-display" : "math-inline"} dangerouslySetInnerHTML={{ __html: piece.html }} />)}
   </span>;
 });

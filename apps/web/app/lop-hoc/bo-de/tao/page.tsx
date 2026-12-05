@@ -66,7 +66,7 @@ export default function CreateQuestionSet() {
 
   return <form className="form create-simple" onSubmit={(event) => void save(event)}>
     <PageHeader title="Tạo bộ đề" back={{ href: "/lop-hoc/bo-de", label: "Bộ đề" }}
-      description="Chỉ cần tệp đề và tệp barem. Bấm Lưu là xong, hệ thống tự phân tích ở phía sau trong vài phút." />
+      description="Tải tệp đề lên để hệ thống tách câu hỏi. Có thể đính kèm barem để chấm theo từng bước." />
     {error && <p className="form-error" role="alert">{error}</p>}
 
     <section className="card">
@@ -94,12 +94,14 @@ export default function CreateQuestionSet() {
     </section>
 
     <div className="save-bar" role="region" aria-label="Lưu bộ đề">
-      <p className="muted">{busy || "Muốn soạn tay hoặc xem, sửa từng câu trước khi lưu? "}
-        {!busy && <Link href="/lop-hoc/bo-de/soan">Soạn bộ đề chi tiết</Link>}</p>
+      <p className="muted">{busy
+        ? <span role="status">{busy}</span>
+        : <Link href="/lop-hoc/bo-de/soan">Soạn và chỉnh từng câu</Link>}</p>
       <div className="save-actions">
         <button type="button" className="secondary" disabled={Boolean(busy)} onClick={() => router.push("/lop-hoc/bo-de")}>Huỷ</button>
         <button disabled={Boolean(busy) || !questionFile}>
-          {busy ? <span className="spinner" /> : <Icon name="check" width={18} height={18} />}Lưu bộ đề</button>
+          {busy ? <span className="spinner" /> : <Icon name="check" width={18} height={18} />}
+          {busy ? "Đang tạo bộ đề…" : "Tạo bộ đề"}</button>
       </div>
     </div>
   </form>;

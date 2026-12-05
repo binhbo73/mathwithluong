@@ -53,8 +53,8 @@ export default function Overview() {
 
   const actions: { href: string; icon: IconName; title: string; text: string }[] = teacher ? [
     { href: "/lop-hoc/lop?tao=1", icon: "users", title: "Tạo lớp mới", text: "Nhận mã tham gia để gửi học sinh" },
-    { href: "/lop-hoc/bo-de/tao", icon: "book", title: "Soạn bộ đề", text: "Gõ trực tiếp hoặc nhập từ Word, Excel, PDF" },
-    { href: "/lop-hoc/bai-giao", icon: "clipboard", title: "Giao bài", text: "Chọn bộ đề, đặt hạn nộp và barem" },
+    { href: "/lop-hoc/bo-de/tao", icon: "book", title: "Tạo bộ đề", text: "Nhập câu hỏi từ tệp đề" },
+    { href: classes.length ? "/lop-hoc/bai-giao?tao=1" : "/lop-hoc/bai-giao", icon: "clipboard", title: "Giao bài", text: "Chọn bộ đề, đặt hạn nộp và barem" },
     { href: "/lop-hoc/duyet-bai", icon: "review", title: "Duyệt bài", text: "Xem bài làm và công bố điểm" },
   ] : [
     { href: "/lop-hoc/bai-giao", icon: "clipboard", title: "Làm bài tập", text: "Xem đề và nộp ảnh bài làm" },
@@ -62,8 +62,7 @@ export default function Overview() {
   ];
 
   return <>
-    <PageHeader eyebrow={teacher ? "Bảng điều khiển giáo viên" : "Góc học tập"} title={`${greeting()}!`}
-      description={teacher ? "Tổng quan lớp học, bộ đề và các bài đang giao." : "Các lớp bạn đã tham gia và bài tập cần làm."} />
+    <PageHeader title={`${greeting()}!`} />
 
     <div className="stat-grid">
       <Stat href="/lop-hoc/lop" icon="users" label={teacher ? "Lớp đang dạy" : "Lớp đã tham gia"} value={classes.length} loading={loading} />

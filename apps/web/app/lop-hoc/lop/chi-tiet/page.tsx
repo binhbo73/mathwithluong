@@ -313,18 +313,18 @@ function DetailPage() {
         !students?.length ? <EmptyState icon="users" title="Lớp chưa có học sinh"
           text="Tạo tài khoản cho cả lớp từ danh sách họ tên, hoặc gửi mã tham gia để học sinh tự vào."
           action={<button type="button" onClick={() => setAdding(true)}><Icon name="plus" />Thêm học sinh</button>} />
-        : <div className="table-wrap"><table className="table">
-          <thead><tr><th>#</th><th>Họ và tên</th><th>Tên đăng nhập</th><th>Chuỗi</th><th>Điểm</th><th>Trạng thái</th><th className="cell-end">Thao tác</th></tr></thead>
-          <tbody>{filtered.map((student, index) => {
+        : <div className="table-wrap"><table aria-label="Danh sách học sinh" role="table" className="table table-stacked">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader" aria-label="Số thứ tự">STT</th><th role="columnheader">Họ và tên</th><th role="columnheader">Tên đăng nhập</th><th role="columnheader">Chuỗi</th><th role="columnheader">Điểm</th><th role="columnheader">Trạng thái</th><th role="columnheader" className="cell-end">Thao tác</th></tr></thead>
+          <tbody role="rowgroup">{filtered.map((student, index) => {
             const standing = byUser.get(student.user_id);
-            return <tr key={student.user_id} data-muted={!student.active || undefined}>
-              <td className="muted">{index + 1}</td>
-              <td><strong>{student.full_name ?? <span className="muted">Chưa đặt tên</span>}</strong></td>
-              <td>{student.username ? <code>{student.username}</code> : <span className="muted">Tự đăng ký</span>}</td>
-              <td>{standing && <Streak value={standing.streak} best={standing.best_streak} />}</td>
-              <td>{standing ? <>{standing.points}<span className="muted">/{standing.possible}</span></> : "—"}</td>
-              <td>{student.active ? <Badge tone="green">Hoạt động</Badge> : <Badge tone="red">Đã khoá</Badge>}</td>
-              <td className="cell-end"><div className="row-actions">
+            return <tr role="row" key={student.user_id} data-muted={!student.active || undefined}>
+              <td role="cell" data-label="Số thứ tự" className="muted">{index + 1}</td>
+              <td role="cell"><strong>{student.full_name ?? <span className="muted">Chưa đặt tên</span>}</strong></td>
+              <td role="cell" data-label="Tên đăng nhập">{student.username ? <code>{student.username}</code> : <span className="muted">Tự đăng ký</span>}</td>
+              <td role="cell" data-label="Chuỗi đúng hạn">{standing && <Streak value={standing.streak} best={standing.best_streak} />}</td>
+              <td role="cell" data-label="Điểm">{standing ? <>{standing.points}<span className="muted">/{standing.possible}</span></> : "—"}</td>
+              <td role="cell" data-label="Trạng thái">{student.active ? <Badge tone="green">Hoạt động</Badge> : <Badge tone="red">Đã khoá</Badge>}</td>
+              <td role="cell" className="cell-end"><div className="row-actions">
                 <button type="button" className="ghost small" onClick={() => setRenaming(student)}>Sửa tên</button>
                 {student.managed && <>
                   <button type="button" className="ghost small" onClick={() => setConfirm({ student, action: "password" })}>Mật khẩu mới</button>
@@ -341,7 +341,7 @@ function DetailPage() {
         : <>
           {!board.leaderboard_visible && <p className="hint-box"><Icon name="info" width={18} height={18} />
             Thầy/cô đang ẩn bảng xếp hạng. Em chỉ thấy kết quả của mình.</p>}
-          <div className="table-wrap"><table className="table board-table">
+          <div className="table-wrap board-scroll" tabIndex={0} role="region" aria-label="Điểm theo từng bài"><table aria-label="Bảng xếp hạng" className="table board-table">
             <thead><tr><th>Hạng</th><th>Họ và tên</th><th>Điểm</th><th>Chuỗi</th><th>Đã nộp</th>
               {board.assignments.map((task) => <th key={task.id} className="task-col" title={`Hạn ${dateTime(task.due_at)}`}>
                 <span>{task.title}</span><small>{task.closed ? "Đã đóng" : `Hạn ${dateTime(task.due_at)}`}</small></th>)}
@@ -356,26 +356,26 @@ function DetailPage() {
               {board.assignments.map((task) => <td key={task.id}><ScoreCell cell={row.cells[task.id]} task={task} /></td>)}
             </tr>)}</tbody>
           </table></div>
-          <p className="hint board-legend">Xếp theo tổng điểm cao nhất của mỗi bài (điểm sau khi thầy/cô duyệt). “Thiếu”: quá hạn chưa nộp.
-            Chuỗi: số bài liên tiếp nộp đúng hạn.</p>
+          <p className="hint board-legend">Xếp hạng theo tổng điểm cao nhất đã công bố của từng bài. “Thiếu” là quá hạn chưa nộp.
+            Chuỗi là số bài liên tiếp nộp đúng hạn.</p>
         </>
       ) : (
         !board.assignments.length ? <EmptyState icon="clipboard" title="Chưa có bài giao nào đang mở" />
-        : <div className="table-wrap"><table className="table">
-          <thead><tr><th>Bài giao</th><th>Mở lúc</th><th>Hạn nộp</th><th>Điểm tối đa</th><th>{teacher ? "Đã nộp" : "Của em"}</th></tr></thead>
-          <tbody>{board.assignments.map((task) => {
+        : <div className="table-wrap"><table aria-label="Bài giao và hạn nộp" role="table" className="table table-stacked">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader">Bài giao</th><th role="columnheader">Mở lúc</th><th role="columnheader">Hạn nộp</th><th role="columnheader">Điểm tối đa</th><th role="columnheader">{teacher ? "Đã nộp" : "Của em"}</th></tr></thead>
+          <tbody role="rowgroup">{board.assignments.map((task) => {
             const due = new Date(task.due_at).getTime();
             const submitted = board.rows.filter((row) => row.cells[task.id] && !["missing", "open"].includes(row.cells[task.id].status)).length;
             const cell = mine?.cells[task.id];
             const soon = !task.closed && due - now < 24 * 3600 * 1000;
-            return <tr key={task.id}>
-              <td><strong>{task.title}</strong></td>
-              <td>{dateTime(task.open_at)}</td>
-              <td className="nowrap">{dateTime(task.due_at)}{" "}
+            return <tr role="row" key={task.id}>
+              <td role="cell"><strong>{task.title}</strong></td>
+              <td role="cell" data-label="Mở lúc">{dateTime(task.open_at)}</td>
+              <td role="cell" data-label="Hạn nộp" className="nowrap">{dateTime(task.due_at)}{" "}
                 {task.closed ? <Badge tone={task.allow_late ? "amber" : "neutral"}>{task.allow_late ? "Quá hạn · vẫn nhận bài trễ" : "Đã khoá nộp"}</Badge>
                   : <Badge tone={soon ? "red" : "blue"}>{soon ? "Sắp hết hạn" : "Đang mở"}</Badge>}</td>
-              <td>{task.max_score}</td>
-              <td>{teacher ? `${submitted}/${board.rows.length}` : <ScoreCell cell={cell} task={task} />}
+              <td role="cell" data-label="Điểm tối đa">{task.max_score}</td>
+              <td role="cell" data-label={teacher ? "Đã nộp" : "Của em"}>{teacher ? `${submitted}/${board.rows.length}` : <ScoreCell cell={cell} task={task} />}
                 {!teacher && cell?.status === "open" && <Link className="inline-link" href="/lop-hoc/bai-giao"> Nộp bài</Link>}</td>
             </tr>;
           })}</tbody>
@@ -414,11 +414,11 @@ function DetailPage() {
         <button type="button" onClick={() => setResult(null)}>Xong</button>
       </>}>
       {result && <>
-        {result.created.length > 0 && <table className="table credential-table">
-          <thead><tr><th>Họ và tên</th><th>Tên đăng nhập</th><th>Mật khẩu</th></tr></thead>
-          <tbody>{result.created.map((item) => <tr key={item.username}>
-            <td>{item.full_name}</td><td><code>{item.username}</code></td><td><code>{item.password}</code></td></tr>)}</tbody>
-        </table>}
+        {result.created.length > 0 && <div className="table-wrap"><table aria-label="Tài khoản vừa tạo" role="table" className="table table-stacked credential-table">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader">Họ và tên</th><th role="columnheader">Tên đăng nhập</th><th role="columnheader">Mật khẩu</th></tr></thead>
+          <tbody role="rowgroup">{result.created.map((item) => <tr role="row" key={item.username}>
+            <td role="cell">{item.full_name}</td><td role="cell" data-label="Tên đăng nhập"><code>{item.username}</code></td><td role="cell" data-label="Mật khẩu"><code>{item.password}</code></td></tr>)}</tbody>
+        </table></div>}
         {result.failed.length > 0 && <div className="form-error" role="alert">
           <strong>Chưa tạo được {result.failed.length} em:</strong>
           <ul>{result.failed.map((item, index) => <li key={index}>{item.full_name}{item.username ? ` (${item.username})` : ""}: {item.error}</li>)}</ul>

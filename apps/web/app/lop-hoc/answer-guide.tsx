@@ -26,7 +26,9 @@ function SampleLines({ index, question }: { index: number; question: GuideQuesti
   const kind = questionKind(question.prompt_md);
   const head = `Câu ${index + 1}:`;
   if (kind === "choice") return <p className="hand-line"><b>{head}</b> C</p>;
-  if (kind === "true-false") return <p className="hand-line"><b>{head}</b> a) Đúng &nbsp; b) Sai &nbsp; c) Đúng &nbsp; d) Đúng</p>;
+  if (kind === "true-false") return <p className="hand-line hand-options"><b>{head}</b>
+    <span>a) Đúng</span><span>b) Sai</span><span>c) Đúng</span><span>d) Đúng</span>
+  </p>;
   const parts = subparts(question.prompt_md);
   if (parts.length) return <>
     <p className="hand-line"><b>{head}</b></p>
@@ -49,7 +51,7 @@ export function AnswerGuide({ questions, open }: { questions: GuideQuestion[]; o
     // Mẫu gọn: tối đa 2 câu mỗi dạng.
     .filter(({ index }) => kinds.slice(0, index).filter((kind) => kind === kinds[index]).length < 2);
   return <details className="answer-guide" open={open}>
-    <summary>Xem mẫu trình bày bài làm (để máy chấm đúng)</summary>
+    <summary>Mẫu trình bày bài làm trên giấy</summary>
     <div className="answer-guide-body">
       <ul className="answer-rules">
         <li>Làm trên giấy thường. Đầu mỗi câu ghi rõ <b>“Câu 1:”, “Câu 2:”…</b> đúng số câu trong đề, các câu cách nhau một dòng.</li>

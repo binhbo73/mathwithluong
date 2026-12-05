@@ -33,6 +33,29 @@ async function replaceSource(token: string, setId: string, kind: Pane, file: Fil
   }
 }
 
+function MathField({ label, value, rows, required, onChange }: {
+  label: string; value: string; rows: number; required?: boolean; onChange: (value: string) => void;
+}) {
+  const [editing, setEditing] = useState(() => Boolean(required && !value.trim()));
+  const canPreview = !required || Boolean(value.trim());
+  const showEditor = editing || !canPreview;
+
+  return <div className="se-field">
+    <div className="se-field-head">
+      <b>{label}</b>
+      {canPreview && <button type="button" className="secondary small" onClick={() => setEditing(!showEditor)}>
+        {showEditor ? "Xem trước" : `Sửa ${label.toLowerCase()}`}
+      </button>}
+    </div>
+    {showEditor ? <label>
+      <span className="hint">Viết công thức LaTeX trong $…$, ví dụ $x^2 + 1$.</span>
+      <textarea rows={rows} required={required} value={value} aria-label={label}
+        onChange={(event) => onChange(event.target.value)} />
+    </label> : value.trim() ? <div className="se-preview"><MathText text={value} /></div>
+      : <p className="muted se-empty">Chưa có đáp án.</p>}
+  </div>;
+}
+
 function QuestionEditor({ draft, index, total, topics, change, move, remove }: {
   draft: Draft; index: number; total: number; topics: { id: string; name: string }[];
   change: (part: Partial<Draft>) => void; move: (offset: number) => void; remove: () => void;
@@ -56,16 +79,11 @@ function QuestionEditor({ draft, index, total, topics, change, move, remove }: {
         <button type="button" className="secondary small" onClick={remove}>Xoá câu</button>
       </span>
     </header>
-    <div className="se-field">
-      <label>Đề bài <span className="muted">(công thức viết LaTeX trong $…$, ví dụ $x^2 + 1$)</span>
-        <textarea rows={Math.min(14, Math.max(3, draft.prompt_md.split("\n").length + 1))} required value={draft.prompt_md}
-          onChange={(event) => change({ prompt_md: event.target.value })} /></label>
-      <div className="se-preview" aria-label="Xem trước đề"><MathText text={draft.prompt_md} /></div>
-    </div>
-    <div className="se-field">
-      <label>Đáp án<textarea rows={2} value={draft.answer_key} onChange={(event) => change({ answer_key: event.target.value })} /></label>
-      {draft.answer_key && <div className="se-preview"><MathText text={draft.answer_key} /></div>}
-    </div>
+    <MathField label="Đề bài" value={draft.prompt_md} required
+      rows={Math.min(14, Math.max(3, draft.prompt_md.split("\n").length + 1))}
+      onChange={(prompt_md) => change({ prompt_md })} />
+    <MathField label="Đáp án" value={draft.answer_key} rows={2}
+      onChange={(answer_key) => change({ answer_key })} />
     <div className="se-rubric">
       <div className="se-rubric-head">
         <b>Barem từng bước</b>
@@ -169,7 +187,7 @@ function EditQuestionSet() {
   if (!id) return <p className="form-error">Thiếu mã bộ đề.</p>;
   return <form onSubmit={(event) => void save(event)}>
     <PageHeader title="Sửa bộ đề" back={{ href: "/lop-hoc/bo-de", label: "Bộ đề" }}
-      description="Đối chiếu tệp gốc bên trái, sửa đề, đáp án và barem bên phải. Công thức hiện ngay khi gõ."
+      description="Đối chiếu tệp gốc khi sửa đề, đáp án và barem. Dùng chế độ xem trước để kiểm tra công thức."
       actions={<button disabled={busy || !set}><Icon name="check" />{busy ? "Đang lưu…" : "Lưu bộ đề"}</button>} />
     {error && <p className="form-error" role="alert">{error}</p>}
     {!set ? !error && <p className="muted"><span className="spinner dark small" /> Đang tải bộ đề…</p> : <div className="se-layout">

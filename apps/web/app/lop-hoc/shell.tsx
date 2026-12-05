@@ -22,7 +22,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: "Chấm và ôn tập", items: [
       { href: "/lop-hoc/duyet-bai", label: "Duyệt bài", icon: "review", teacherOnly: true },
-      { href: "/lop-hoc/tai-lieu", label: "Tài liệu", icon: "play", teacherOnly: true },
+      { href: "/lop-hoc/tai-lieu", label: "Tài liệu ôn tập", icon: "play", teacherOnly: true },
     ],
   },
 ];
@@ -67,12 +67,12 @@ function LoginScreen() {
         <p className="muted">Học sinh dùng tên đăng nhập thầy/cô đã phát. Giáo viên dùng email.</p>
         {error && <p className="form-error" role="alert">{error}</p>}
         <label>Tên đăng nhập hoặc email<input name="login" autoComplete="username" autoCapitalize="none" spellCheck={false}
-          placeholder="an.nguyen hoặc ten@truong.edu.vn" pattern="\s*[^\s]{3,}\s*" required /></label>
+          placeholder="Ví dụ: an.nguyen" pattern="\s*[^\s]{3,}\s*" required /></label>
         <label>Mật khẩu<input name="password" type="password" autoComplete="current-password" placeholder="••••••••" required /></label>
         <button className="block large" disabled={busy} data-loading={busy || undefined}>
           {busy ? "Đang đăng nhập…" : "Đăng nhập"}
         </button>
-        <p className="muted small-print">Phiên đăng nhập được ghi nhớ trên thiết bị này cho tới khi bạn đăng xuất.</p>
+        <p className="muted small-print">Bạn sẽ duy trì đăng nhập trên thiết bị này cho đến khi đăng xuất.</p>
       </form>
     </main>
   </div>;
@@ -110,7 +110,7 @@ function ExportDialog({ open, onClose }: { open: boolean; onClose: () => void })
   }
 
   return <Modal open={open} onClose={onClose} title="Tải dữ liệu của tôi"
-    description="Báo cáo gồm lớp học, bộ đề, bài giao và kết quả, trình bày dễ đọc để lưu hoặc in.">
+    description="Chọn định dạng để lưu hoặc in báo cáo học tập.">
     <div className="choice-grid">
       <button type="button" className="choice" disabled={busy} onClick={() => void downloadWord()}>
         <span className="choice-icon word"><Icon name="word" width={26} height={26} /></span>
@@ -119,7 +119,7 @@ function ExportDialog({ open, onClose }: { open: boolean; onClose: () => void })
       </button>
       <a className="choice" href="/lop-hoc/bao-cao?in=1" target="_blank" rel="noopener" onClick={onClose}>
         <span className="choice-icon pdf"><Icon name="file" width={26} height={26} /></span>
-        <span><strong>Tệp PDF</strong><span>Mở bản xem trước, chọn “Lưu dưới dạng PDF” khi hộp thoại in hiện ra.</span></span>
+        <span><strong>Tệp PDF</strong><span>Mở báo cáo để in hoặc lưu dưới dạng PDF.</span></span>
         <Icon name="chevron-right" />
       </a>
     </div>
@@ -150,7 +150,7 @@ function UserMenu({ onExport }: { onExport: () => void }) {
         <Icon name="download" />Tải dữ liệu của tôi
       </button>
       <hr />
-      <button type="button" role="menuitem" className="danger" onClick={logout}><Icon name="logout" />Đăng xuất</button>
+      <button type="button" role="menuitem" className="danger-text" onClick={logout}><Icon name="logout" />Đăng xuất</button>
     </div>}
     <button type="button" className="user-card" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)}>
       <span className="avatar">{initial}</span>
@@ -166,8 +166,13 @@ function Sidebar({ open, onClose, onExport }: { open: boolean; onClose: () => vo
   const teacher = user.role === "teacher";
   return <>
     <div className="sidebar-scrim" data-open={open || undefined} onClick={onClose} />
-    <aside className="sidebar" data-open={open || undefined}>
-      <Link className="brand" href="/lop-hoc" onClick={onClose}><span className="brand-mark">∑</span><span>Học toán<small>cùng anh Lương</small></span></Link>
+    <aside id="classroom-sidebar" className="sidebar" data-open={open || undefined} aria-label="Điều hướng lớp học">
+      <div className="sidebar-header">
+        <Link className="brand" href="/lop-hoc" onClick={onClose}><span className="brand-mark">∑</span><span>Học toán<small>cùng anh Lương</small></span></Link>
+        <button type="button" className="icon-button subtle sidebar-close" aria-label="Thu gọn thanh bên" onClick={onClose}>
+          <Icon name="close" />
+        </button>
+      </div>
       <nav aria-label="Điều hướng chính">
         {NAV.map((group) => {
           const items = group.items.filter((item) => teacher || !item.teacherOnly);
@@ -186,7 +191,9 @@ function Sidebar({ open, onClose, onExport }: { open: boolean; onClose: () => vo
   </>;
 }
 
-function Topbar({ onMenu }: { onMenu: () => void }) {
+function Topbar({ menuOpen, sidebarCollapsed, onMenu, onToggleSidebar }: {
+  menuOpen: boolean; sidebarCollapsed: boolean; onMenu: () => void; onToggleSidebar: () => void;
+}) {
   const pathname = usePathname();
   const { user } = useSession();
   const crumbs = [{ href: "/lop-hoc", label: "Tổng quan" }];
@@ -200,7 +207,13 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
   if (pathname.endsWith("/tao")) crumbs.push({ href: pathname, label: "Tạo mới" });
   if (pathname.endsWith("/chi-tiet")) crumbs.push({ href: pathname, label: "Chi tiết lớp" });
   return <header className="app-topbar">
-    <button type="button" className="icon-button menu-button" aria-label="Mở menu" onClick={onMenu}><Icon name="menu" /></button>
+    <button type="button" className="secondary small sidebar-toggle" aria-controls="classroom-sidebar"
+      aria-expanded={!sidebarCollapsed} onClick={onToggleSidebar}>
+      <Icon name={sidebarCollapsed ? "chevron-right" : "chevron-left"} />
+      {sidebarCollapsed ? "Mở thanh bên" : "Thu gọn"}
+    </button>
+    <button type="button" className="secondary icon-button menu-button" aria-label="Mở thanh bên"
+      aria-controls="classroom-sidebar" aria-expanded={menuOpen} onClick={onMenu}><Icon name="menu" /></button>
     <nav className="breadcrumbs" aria-label="Vị trí">
       {crumbs.map((crumb, index) => <span key={crumb.href}>
         {index > 0 && <Icon name="chevron-right" width={14} height={14} />}
@@ -214,18 +227,43 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
 export function AppShell({ children }: { children: ReactNode }) {
   const { state } = useAuth();
   const [menu, setMenu] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [exporting, setExporting] = useState(false);
   const pathname = usePathname();
+
+  useEffect(() => {
+    if (!menu) return;
+    const desktop = window.matchMedia("(width > 60rem)");
+    const sidebar = document.getElementById("classroom-sidebar");
+    sidebar?.querySelector<HTMLButtonElement>(".sidebar-close")?.focus();
+    function dismiss() {
+      setMenu(false);
+      window.requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".menu-button")?.focus());
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented) dismiss();
+    }
+    function onResize(event: MediaQueryListEvent) {
+      if (event.matches) setMenu(false);
+    }
+    document.addEventListener("keydown", onKey);
+    desktop.addEventListener("change", onResize);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      desktop.removeEventListener("change", onResize);
+    };
+  }, [menu]);
 
   if (state.status === "loading") return <Splash />;
   if (state.status === "anonymous") return <LoginScreen />;
   if (pathname === "/lop-hoc/bao-cao") return <DataProvider>{children}</DataProvider>;
 
   return <DataProvider>
-    <div className="app-shell">
-      <Sidebar open={menu} onClose={() => setMenu(false)} onExport={() => setExporting(true)} />
-      <div className="app-main">
-        <Topbar onMenu={() => setMenu(true)} />
+    <div className="app-shell" data-sidebar-collapsed={sidebarCollapsed || undefined}>
+      <Sidebar open={menu} onClose={() => setMenu(false)} onExport={() => { setMenu(false); setExporting(true); }} />
+      <div className="app-main" inert={menu || undefined}>
+        <Topbar menuOpen={menu} sidebarCollapsed={sidebarCollapsed} onMenu={() => setMenu(true)}
+          onToggleSidebar={() => setSidebarCollapsed((collapsed) => !collapsed)} />
         <main className="app-content">{children}</main>
       </div>
     </div>

@@ -503,7 +503,7 @@ export function ReviewQueue({ token }: { token: string }) {
   </>;
 
   return <>
-    <PageHeader title="Duyệt bài" description="AI chấm sẵn từng bước theo barem. Thầy cô xem lại, sửa nếu cần rồi công bố điểm."
+    <PageHeader title="Duyệt bài" description="Kiểm tra điểm và nhận xét do AI đề xuất trước khi công bố cho học sinh."
       actions={<button type="button" className="secondary" onClick={() => {
         setError("");
         request<Queue>(token, queuePath).then(setQueue).catch((failure: Error) => setError(failure.message));
@@ -513,21 +513,23 @@ export function ReviewQueue({ token }: { token: string }) {
     {error && <p role="alert" className="form-error">{error}</p>}
     {notice && <p className="notice" role="status"><Icon name="check" width={18} height={18} />{notice}</p>}
     <section className="card table-card">
-      {queue.items.length ? <div className="table-wrap"><table className="table clickable">
-        <thead><tr><th>Bài giao</th><th>Lớp</th><th>Học sinh</th><th>Lượt</th><th>Điểm</th><th>Trạng thái</th><th aria-label="Mở" /></tr></thead>
-        <tbody>{queue.items.map((candidate) => <tr key={candidate.id} tabIndex={0} data-waiting={waiting(candidate) || undefined}
+      {queue.items.length ? <div className="table-wrap"><table aria-label="Bài chờ duyệt" role="table" className="table table-stacked clickable">
+        <thead role="rowgroup"><tr role="row"><th role="columnheader">Bài giao</th><th role="columnheader">Lớp</th><th role="columnheader">Học sinh</th><th role="columnheader">Lượt</th><th role="columnheader">Điểm</th><th role="columnheader">Trạng thái</th><th role="columnheader" aria-label="Mở" /></tr></thead>
+        <tbody role="rowgroup">{queue.items.map((candidate) => <tr role="row" key={candidate.id} tabIndex={0} data-waiting={waiting(candidate) || undefined}
           onClick={() => { if (!busy && !waiting(candidate)) open(candidate); }}
-          onKeyDown={(event) => { if (event.key === "Enter" && !busy && !waiting(candidate)) open(candidate); }}>
-          <td><span className="cell-title"><span className="row-icon"><Icon name="review" width={18} height={18} /></span>{candidate.title}</span></td>
-          <td>{candidate.class_name}</td>
-          <td><code>{candidate.student_id.slice(0, 8)}</code></td>
-          <td>{candidate.attempt_no}</td>
-          <td className="nowrap">{(candidate.final_total ?? candidate.ai_total) !== null
+          onKeyDown={(event) => { if (event.target === event.currentTarget && event.key === "Enter" && !busy && !waiting(candidate)) open(candidate); }}>
+          <td role="cell"><span className="cell-title"><span className="row-icon"><Icon name="review" width={18} height={18} /></span>{candidate.title}</span></td>
+          <td role="cell" data-label="Lớp">{candidate.class_name}</td>
+          <td role="cell" data-label="Học sinh"><code>{candidate.student_id.slice(0, 8)}</code></td>
+          <td role="cell" data-label="Lượt nộp">{candidate.attempt_no}</td>
+          <td role="cell" data-label="Điểm" className="nowrap">{(candidate.final_total ?? candidate.ai_total) !== null
             ? <><b>{candidate.final_total ?? candidate.ai_total}</b>/{candidate.max_total}</> : <span className="muted">—</span>}</td>
-          <td className="nowrap"><Badge tone={statusTone(candidate.status)}>
+          <td role="cell" data-label="Trạng thái" className="nowrap"><Badge tone={statusTone(candidate.status)}>
             {waiting(candidate) && <span className="spinner dark small" />}{statusLabel[candidate.status] ?? candidate.status}</Badge></td>
-          <td className="cell-end">{waiting(candidate) ? null : busy && selected?.id === candidate.id
-            ? <span className="spinner dark" /> : <Icon name="chevron-right" width={18} height={18} />}</td>
+          <td role="cell" className="cell-end">{!waiting(candidate) && <button type="button" className="secondary small" disabled={busy}
+            onClick={(event) => { event.stopPropagation(); void open(candidate); }}>
+            {busy && selected?.id === candidate.id ? "Đang mở…" : "Mở bài"}<Icon name="chevron-right" width={16} height={16} />
+          </button>}</td>
         </tr>)}</tbody>
       </table></div> : <EmptyState icon="review" title={mode === "pending" ? "Không có bài chờ duyệt" : "Chưa có bài đã duyệt"}
         text={mode === "pending" ? "Học sinh nộp bài, AI chấm xong sẽ hiện ở đây để thầy cô duyệt." : undefined} />}

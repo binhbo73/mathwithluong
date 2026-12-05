@@ -76,6 +76,9 @@ function useLayer(open: boolean, onClose: () => void) {
   const [closing, setClosing] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const previous = useRef<Element | null>(null);
+  const close = useRef(onClose);
+
+  useEffect(() => { close.current = onClose; }, [onClose]);
 
   useEffect(() => {
     if (open) {
@@ -93,19 +96,36 @@ function useLayer(open: boolean, onClose: () => void) {
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    function onKey(event: KeyboardEvent) {
+      const current = panel.current;
+      const dialogs = document.querySelectorAll('[role="dialog"][data-state="open"]');
+      if (!current || dialogs[dialogs.length - 1] !== current) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close.current();
+      }
+      if (event.key !== "Tab") return;
+      const focusable = Array.from(current.querySelectorAll<HTMLElement>(
+        'a[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, [tabindex]',
+      )).filter((element) => element.tabIndex >= 0 && !element.matches(":disabled") && element.getClientRects().length);
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (!first || !active || !current.contains(active) || active === current ||
+          (event.shiftKey ? active === first : active === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last ?? current : first ?? current).focus();
+      }
+    }
     document.addEventListener("keydown", onKey);
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     const focusTimer = window.setTimeout(() => {
-      panel.current?.querySelector<HTMLElement>("input:not([type=hidden]), select, textarea, button:not(.icon-button)")?.focus();
+      panel.current?.focus({ preventScroll: true });
     }, 60);
     return () => {
       document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = overflow;
       window.clearTimeout(focusTimer);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   return { mounted, closing, panel };
 }
@@ -120,7 +140,7 @@ export function Drawer({ open, onClose, title, description, children, footer, si
   return createPortal(<div className="overlay" data-state={closing ? "closed" : "open"}
     onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div ref={panel} className="drawer" data-size={size} data-state={closing ? "closed" : "open"}
-      role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
       <header className="layer-head">
         <div><h2 id={titleId}>{title}</h2>{description && <p>{description}</p>}</div>
         <button type="button" className="icon-button" aria-label="Đóng" onClick={onClose}><Icon name="close" /></button>
@@ -139,7 +159,7 @@ export function Modal({ open, onClose, title, description, children, footer }: {
   if (!mounted) return null;
   return createPortal(<div className="overlay center" data-state={closing ? "closed" : "open"}
     onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <div ref={panel} className="modal" data-state={closing ? "closed" : "open"} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+    <div ref={panel} className="modal" data-state={closing ? "closed" : "open"} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
       <header className="layer-head">
         <div><h2 id={titleId}>{title}</h2>{description && <p>{description}</p>}</div>
         <button type="button" className="icon-button" aria-label="Đóng" onClick={onClose}><Icon name="close" /></button>
@@ -156,8 +176,16 @@ export function Tabs<T extends string>({ items, value, onChange, label }: {
   items: { id: T; label: string; count?: number }[]; value: T; onChange: (id: T) => void; label: string;
 }) {
   return <div className="tabs" role="tablist" aria-label={label}>
-    {items.map((item) => <button key={item.id} type="button" role="tab" className="tab"
-      aria-selected={item.id === value} onClick={() => onChange(item.id)}>
+    {items.map((item, index) => <button key={item.id} type="button" role="tab" className="tab"
+      aria-selected={item.id === value} tabIndex={item.id === value ? 0 : -1} onClick={() => onChange(item.id)}
+      onKeyDown={(event) => {
+        const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: items.length - 1 }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        const target = (next + items.length) % items.length;
+        event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[target]?.focus();
+        onChange(items[target].id);
+      }}>
       {item.label}{item.count !== undefined && <span className="tab-count">{item.count}</span>}
     </button>)}
   </div>;
@@ -188,10 +216,14 @@ export function Badge({ tone = "neutral", children }: { tone?: "neutral" | "red"
 
 export function CopyButton({ text, label = "Sao chép" }: { text: string; label?: string }) {
   const { push } = useToast();
-  return <button type="button" className="icon-button subtle" aria-label={`${label} ${text}`} title={label}
+  return <button type="button" className="icon-button subtle" aria-label={label} title={label}
     onClick={() => {
+      if (!navigator.clipboard) {
+        push({ tone: "error", title: "Không sao chép được", text: "Hãy chọn và sao chép nội dung thủ công." });
+        return;
+      }
       void navigator.clipboard?.writeText(text).then(
-        () => push({ tone: "success", title: "Đã sao chép", text }),
+        () => push({ tone: "success", title: "Đã sao chép" }),
         () => push({ tone: "error", title: "Không sao chép được" }),
       );
     }}>

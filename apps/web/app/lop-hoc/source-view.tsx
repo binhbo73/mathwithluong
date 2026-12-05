@@ -35,11 +35,11 @@ export function OriginalFile({ token, src, title, onError }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src, token]);
 
-  if (loaded === null) return <p className="muted"><span className="spinner dark small" /> Đang mở {title.toLowerCase()}…</p>;
-  if ("error" in loaded) return <p className="muted">{loaded.error}</p>;
+  if (loaded === null) return <p className="muted" role="status"><span className="spinner dark small" /> Đang mở {title.toLowerCase()}…</p>;
+  if ("error" in loaded) return <p className="form-error" role="alert">{loaded.error}</p>;
   return <div className="original-file">
     <a className="action secondary small original-open" href={loaded.url} target="_blank" rel="noopener noreferrer">
-      <Icon name="file" width={16} height={16} />Mở toàn màn hình</a>
+      <Icon name="file" width={16} height={16} />Mở trong thẻ mới</a>
     {loaded.image
       // eslint-disable-next-line @next/next/no-img-element
       ? <img className="source-frame image" src={loaded.url} alt={title} />
@@ -57,12 +57,15 @@ export function SourceView({ token, assignmentId, hasSource, children }: {
   token: string; assignmentId: string; hasSource: boolean; children: ReactNode;
 }) {
   const [view, setView] = useState<View>(hasSource ? "goc" : "chu");
+  const [sourceError, setSourceError] = useState(false);
   if (!hasSource) return <>{children}</>;
   return <div className="source-view">
-    <Tabs<View> label="Cách xem đề" value={view} onChange={setView}
-      items={[{ id: "goc", label: "Đề gốc của thầy cô" }, { id: "chu", label: "Đề dạng chữ" }]} />
+    <Tabs<View> label="Cách xem đề" value={view} onChange={(next) => { setSourceError(false); setView(next); }}
+      items={[{ id: "goc", label: "Đề gốc" }, { id: "chu", label: "Đề dạng chữ" }]} />
+    {sourceError && <p className="notice" role="status">Không mở được tệp gốc. Em có thể xem đề dạng chữ bên dưới.</p>}
     {view === "goc"
-      ? <OriginalFile token={token} src={`/assignments/${assignmentId}/source`} title="Đề bài gốc" onError={() => setView("chu")} />
+      ? <OriginalFile token={token} src={`/assignments/${assignmentId}/source`} title="Đề bài gốc"
+        onError={() => { setSourceError(true); setView("chu"); }} />
       : children}
   </div>;
 }

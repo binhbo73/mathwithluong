@@ -33,7 +33,7 @@ export default function Home() {
           <div className="hero-copy">
             <span className="eyebrow"><span className="dot" />Học toán lớp 6–12</span>
             <h1>Làm bài trên giấy.<br /><span className="accent">Nhận phản hồi từng bước.</span></h1>
-            <p className="lead">Không gian học toán và theo dõi bài làm dành cho giáo viên và học sinh, giữ nguyên thói quen viết tay, thêm phản hồi rõ ràng cho từng bước giải.</p>
+            <p className="lead">Học sinh làm toán trên giấy và nộp ảnh bài làm. Giáo viên theo dõi, duyệt điểm và gửi nhận xét cho từng bước giải.</p>
             <div className="hero-cta">
               <Link className="action large" href="/lop-hoc">Vào lớp học <Icon name="arrow" /></Link>
               <a className="action large secondary" href="#quy-trinh">Xem cách hoạt động</a>
@@ -60,8 +60,7 @@ export default function Home() {
 
         <section id="tinh-nang" className="container section">
           <div className="section-head reveal">
-            <span className="eyebrow">Tính năng</span>
-            <h2>Mọi thứ cần cho một lớp toán</h2>
+            <h2>Giao bài, chấm điểm và ôn tập</h2>
           </div>
           <div className="feature-grid">
             {features.map((item) => (
@@ -76,8 +75,7 @@ export default function Home() {
 
         <section id="quy-trinh" className="container section">
           <div className="section-head reveal">
-            <span className="eyebrow">Cách hoạt động</span>
-            <h2>Ba bước, không đổi thói quen</h2>
+            <h2>Cách lớp học hoạt động</h2>
           </div>
           <ol className="step-list">
             {steps.map((step, index) => (
