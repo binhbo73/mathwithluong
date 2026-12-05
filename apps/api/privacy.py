@@ -6,7 +6,7 @@ from .auth import Actor
 from .catalog_schema import classes, memberships
 from .database import Database
 from .submission_schema import submissions
-from .submissions import digest_view, result
+from .submissions import digest_view, submission_result
 
 
 router = APIRouter(tags=["privacy"])
@@ -40,6 +40,6 @@ def export_data(actor: Actor, db: Database, response: Response):
         page_count = sum(file["page_count"] for file in entry["files"])
         entry["page_paths"] = [f"/submissions/{row['id']}/pages/{page}" for page in range(1, page_count + 1)]
         if row["status"] in ("graded", "approved"):
-            entry["result"] = result(row["id"], actor, db)
+            entry["result"] = submission_result(row["id"], actor, db)
         data["submissions"].append(entry)
     return data

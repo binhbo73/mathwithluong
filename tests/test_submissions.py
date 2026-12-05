@@ -19,16 +19,20 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from PIL import Image
 from pypdf import PdfWriter
-from sqlalchemy import select
+from sqlalchemy import select, update
 
+from apps.api.assignment_schema import Snapshot, versions
+from apps.api.catalog_schema import questions as bank_questions
 from apps.api.database import database_engine
-from apps.api.grading_schema import grading_runs
+from apps.api.grading_schema import grading_examples, grading_runs
 from apps.api.main import app
 from apps.api.submission_schema import grading_jobs, submission_files, submissions
 from apps.api.submission_scan import scan_upload
 from apps.api.submission_storage import LocalStorage, R2Storage
 from workers.grading.dispatch import QUEUE_NAME, TASK_NAME, dispatch_one, enqueue
 from workers.grading.providers import Extraction, ProviderError, ProviderOutput
+from workers.grading import examples as example_search
+from workers.grading.local import drain, run_once
 from workers.grading.worker import claim, process, process_submission
 from tools.pilot_health import snapshot as pilot_snapshot
 from tools.export_pilot_predictions import predictions as pilot_predictions
@@ -292,6 +296,7 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(result["total"], "2.00")
         self.assertEqual(result["rubric_version_id"], self.version["id"])
         self.assertNotIn("evidence", result)
+        self.assertEqual(result["questions"][0]["transcript"], "x + 2 = 3\n$x = 1$")
         self.api("GET", path, actor="outsider", status=404)
         teacher = self.api("GET", path, actor="teacher")
         self.assertEqual(teacher["evidence"][0]["item_code"], "A")
@@ -300,6 +305,129 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(len(teacher["audit"]["input_hash"]), 64)
         self.assertEqual(teacher["audit"]["provider_calls"][0]["usage"]["totalTokenCount"], 3)
         self.assertNotIn("score", provider.criteria[0]["items"][0])
+
+    def test_result_shows_rubric_steps_and_study_notes_but_hides_the_key_while_attempts_remain(self):
+        notes = {"formulas": [{"name": "Chuyển vế", "latex": "x = c - b", "note": ""}],
+                 "concepts": ["Phương trình bậc nhất"], "mistakes": [], "advanced": ""}
+        with self.engine.begin() as db:
+            db.execute(update(bank_questions).where(bank_questions.c.id == UUID(self.rubric[0]["question_id"]))
+                       .values(study_notes=notes))
+        self.assignment_id, self.version = self.create_assignment(max_attempts=2)
+        attempt = self.prepare_grading()
+        with patch("workers.grading.pipeline.configured_providers", return_value=[FakeOCR()]):
+            process(self.engine, UUID(attempt["id"]))
+        path = f"/submissions/{attempt['id']}/result"
+
+        student = self.api("GET", path)
+        self.assertFalse(student["reveal"])  # còn lượt nộp: chưa lộ barem và đáp án
+        question = student["questions"][0]
+        self.assertEqual(question["items"], [
+            {"code": "A", "points": "2", "required": False, "status": "met", "description": None}])
+        self.assertIsNone(question["answer_key"])
+        self.assertEqual(question["study_notes"], notes)
+
+        teacher = self.api("GET", path, actor="teacher")
+        self.assertTrue(teacher["reveal"])
+        self.assertEqual(teacher["questions"][0]["items"][0]["description"], "Đúng")
+        self.assertEqual(teacher["questions"][0]["answer_key"], "x=1")
+
+        # Thầy cô duyệt: học sinh thấy đủ barem, đáp án, nhận xét từng câu và lời nhắn, dù vẫn còn lượt nộp.
+        self.api("POST", f"/submissions/{attempt['id']}/review", {
+            "expected_revision": 0, "request_id": str(uuid4()), "reason": "Đã xem",
+            "feedback": "Em làm tốt, nhớ ghi kết luận.",
+            "questions": [{"question_id": self.rubric[0]["question_id"], "score": "2", "comment": "Thiếu câu Vậy"}],
+        }, actor="teacher")
+        approved = self.api("GET", path)
+        self.assertTrue(approved["reveal"])
+        self.assertEqual(approved["feedback"], "Em làm tốt, nhớ ghi kết luận.")
+        question = approved["questions"][0]
+        self.assertEqual((question["comment"], question["answer_key"]), ("Thiếu câu Vậy", "x=1"))
+        self.assertEqual(question["items"][0]["description"], "Đúng")
+        self.assertEqual(question["study_notes"], notes)
+
+        # Hết lượt nộp: học sinh thấy đủ từng bước barem và đáp án.
+        self.assignment_id, self.version = self.create_assignment()
+        last = self.prepare_grading()
+        with patch("workers.grading.pipeline.configured_providers", return_value=[FakeOCR()]):
+            process(self.engine, UUID(last["id"]))
+        final = self.api("GET", f"/submissions/{last['id']}/result")
+        self.assertTrue(final["reveal"])
+        self.assertEqual(final["questions"][0]["answer_key"], "x=1")
+
+    def test_student_withdraws_ungraded_work_to_fix_it_without_using_an_attempt(self):
+        first = self.prepare_grading()  # max_attempts = 1
+        self.api("POST", f"/submissions/{first['id']}/withdraw", actor="teacher", status=404)
+        self.assertEqual(self.api("POST", f"/submissions/{first['id']}/withdraw")["status"], "withdrawn")
+        self.api("POST", f"/submissions/{first['id']}/withdraw", status=409)
+        with patch("workers.grading.pipeline.configured_providers", return_value=[FakeOCR()]):
+            process(self.engine, UUID(first["id"]))  # máy chấm bỏ qua bài đã rút
+        self.assertEqual(self.api("GET", f"/submissions/{first['id']}/status")["status"], "withdrawn")
+        self.assertNotIn(first["id"], [item["id"] for item in self.api("GET", "/review-queue", actor="teacher")["items"]])
+
+        second = self.prepare_grading()  # lượt rút không tính: vẫn nộp lại được
+        with patch("workers.grading.pipeline.configured_providers", return_value=[FakeOCR()]):
+            process(self.engine, UUID(second["id"]))
+        self.assertEqual(self.api("GET", f"/submissions/{second['id']}/status")["status"], "graded")
+        self.api("POST", f"/submissions/{second['id']}/withdraw", status=409)  # đã có điểm: không rút được
+        self.api("POST", "/submissions", {"assignment_id": self.assignment_id, "request_id": str(uuid4())}, status=409)
+
+    def test_grading_fallback_models_are_a_list(self):
+        from workers.grading.providers import configured_providers
+        with patch.dict(os.environ, {"GRADING_EXTERNAL_OCR": "gemini", "GEMINI_API_KEY": "k", "GEMINI_MODEL": "a",
+                                     "GEMINI_FALLBACK_MODEL": "b, c,a"}):
+            self.assertEqual([provider.model for provider in configured_providers()], ["a", "b", "c"])
+
+    def test_teacher_returns_unreadable_work_without_using_an_attempt(self):
+        attempt = self.prepare_grading()
+        with patch("workers.grading.pipeline.configured_providers", return_value=[FakeOCR(recognition=.25)]):
+            process(self.engine, UUID(attempt["id"]))
+        path = f"/submissions/{attempt['id']}/return"
+        reason = {"reason": "Ảnh mờ, em chụp lại trang 1 nhé"}
+        self.api("POST", path, reason, actor="other_teacher", status=409)
+        self.api("POST", path, reason, status=403)
+        returned = self.api("POST", path, reason, actor="teacher")
+        self.assertEqual(returned["status"], "returned")
+        self.api("POST", path, reason, actor="teacher", status=409)
+        listed = self.api("GET", f"/submissions?assignment_id={self.assignment_id}")
+        self.assertEqual(listed[0]["return_reason"], reason["reason"])
+        self.assertNotIn(attempt["id"], [item["id"] for item in self.api("GET", "/review-queue", actor="teacher")["items"]])
+        # Bài giao chỉ cho 1 lượt: lượt bị trả lại không tính nên học sinh vẫn nộp lại được, nhưng chỉ một lần.
+        second = self.start()
+        self.assertEqual(second["attempt_no"], 2)
+        self.submit(second, self.uploaded(second))
+        self.start(status=409)
+
+    def uploaded(self, attempt):
+        content = image()
+        reservation = self.reserve(attempt, content, "image/jpeg")
+        self.upload(reservation, content)
+        return reservation
+
+    def test_local_runner_grades_queued_work_without_a_broker(self):
+        attempt = self.prepare_grading()
+        task_id = UUID(attempt["id"])
+        provider = FakeOCR()
+        with patch("workers.grading.pipeline.configured_providers", return_value=[provider]):
+            drain(self.engine)
+            self.assertIsNone(run_once(self.engine))
+        self.assertEqual(self.api("GET", f"/submissions/{task_id}/status")["status"], "graded")
+        self.assertEqual(self.api("GET", f"/submissions/{task_id}/result")["total"], "2.00")
+
+        self.assignment_id, self.version = self.create_assignment()
+        retry = self.prepare_grading()
+        retry_id = UUID(retry["id"])
+        busy = FakeOCR(error=ProviderError("ocr_unavailable", retryable=True))
+        with patch("workers.grading.pipeline.configured_providers", return_value=[busy]):
+            drain(self.engine)
+            self.assertEqual(self.api("GET", f"/submissions/{retry_id}/status")["status"], "queued")
+            self.assertIsNone(run_once(self.engine), "a retry waits for its backoff")
+        later = datetime.now(timezone.utc) + timedelta(minutes=1)
+        with (
+            patch("workers.grading.pipeline.configured_providers", return_value=[FakeOCR()]),
+            patch("workers.grading.worker.now", return_value=later),
+        ):
+            self.assertEqual(run_once(self.engine, later), retry_id)
+        self.assertEqual(self.api("GET", f"/submissions/{retry_id}/status")["status"], "graded")
 
     def test_duplicate_pdf_page_and_untrusted_instructions_hold_result(self):
         attempt = self.prepare_grading((pdf(2), "application/pdf"))
@@ -315,7 +443,7 @@ class SubmissionTests(unittest.TestCase):
         self.assertIsNone(review["passed"])
         self.assertEqual(provider.page_numbers, [1])
 
-    def test_timeout_requeues_with_backoff_then_holds_after_three_attempts(self):
+    def test_busy_ai_is_retried_for_an_hour_then_teacher_can_regrade_and_decide_the_verdict(self):
         attempt = self.prepare_grading()
         task_id = UUID(attempt["id"])
         provider = FakeOCR(error=ProviderError("ocr_unavailable", retryable=True))
@@ -327,17 +455,38 @@ class SubmissionTests(unittest.TestCase):
             clock.return_value = base
             process(self.engine, task_id)
             process(self.engine, task_id)
-            self.assertEqual(provider.calls, 1)
+            self.assertEqual(provider.calls, 1, "a retry waits for its backoff")
             self.assertEqual(self.api("GET", f"/submissions/{task_id}/status")["status"], "queued")
-            clock.return_value = base + timedelta(seconds=30)
-            process(self.engine, task_id)
-            clock.return_value = base + timedelta(seconds=90)
-            process(self.engine, task_id)
+            for minute in range(1, 10):  # AI bận: tự thử lại, giãn tối đa 10 phút mỗi lần
+                clock.return_value = base + timedelta(minutes=11 * minute)
+                process(self.engine, task_id)
+                if minute < 9:
+                    self.assertEqual(self.api("GET", f"/submissions/{task_id}/status")["status"], "queued")
         result = self.api("GET", f"/submissions/{task_id}/result", actor="teacher")
         self.assertEqual(result["review_reasons"], ["ocr_unavailable"])
-        self.assertEqual(result["audit"]["attempts"], 3)
-        self.assertEqual(len(result["audit"]["provider_calls"]), 3)
-        self.assertEqual(self.api("GET", f"/submissions/{task_id}/status")["files"][0]["page_count"], 1)
+        self.assertEqual(result["audit"]["attempts"], 10)
+        queue = self.api("GET", "/review-queue", actor="teacher")["items"]
+        self.assertEqual([(item["id"], item["ai_total"], item["max_total"]) for item in queue], [(str(task_id), None, "2.00")])
+
+        # Giáo viên cho AI chấm lại khi dịch vụ đã sẵn sàng.
+        self.api("POST", f"/submissions/{task_id}/regrade", status=403)
+        self.assertEqual(self.api("POST", f"/submissions/{task_id}/regrade", actor="teacher")["status"], "queued")
+        self.assertEqual(self.api("GET", "/review-queue", actor="teacher")["items"][0]["status"], "queued")
+        with patch("workers.grading.pipeline.configured_providers", return_value=[FakeOCR()]):
+            process(self.engine, task_id)
+        self.assertEqual(self.api("GET", f"/submissions/{task_id}/status")["status"], "graded")
+        review = self.api("GET", f"/submissions/{task_id}/review", actor="teacher")
+        self.assertEqual(review["result"]["total"], "2.00")
+        self.assertEqual(len(review["result"]["evidence"]), 1)
+
+        # Kết luận Đạt/Chưa đạt do giáo viên chọn được giữ, kể cả khi điểm vượt ngưỡng đạt.
+        self.api("POST", f"/submissions/{task_id}/review", {
+            "expected_revision": 0, "request_id": str(uuid4()), "reason": "Thiếu kết luận", "passed": False,
+            "questions": [{"question_id": self.rubric[0]["question_id"], "score": "2"}],
+        }, actor="teacher")
+        final = self.api("GET", f"/submissions/{task_id}/result")
+        self.assertEqual((final["total"], final["passed"]), ("2.00", False))
+        self.api("POST", f"/submissions/{task_id}/regrade", actor="teacher", status=409)  # đã duyệt
 
     def test_worker_lease_recovers_and_invalid_model_reference_is_hidden(self):
         attempt = self.prepare_grading()
@@ -397,7 +546,8 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(page.headers["content-type"], "image/jpeg")
         self.assertEqual(page.headers["cache-control"], "private, no-store")
         with Image.open(BytesIO(page.content)) as preview:
-            self.assertEqual(preview.size, (200, 200))
+            # Trang PDF được dựng ở 3× (tối đa 2400 px) để giáo viên phóng to đọc chữ viết tay.
+            self.assertEqual(preview.size, (300, 300))
         self.api("GET", f"{path}/pages/2", actor="other_teacher", status=404)
         self.api("GET", f"{path}/pages/2", actor="outsider", status=404)
         self.api("GET", f"{path}/pages/3", actor="teacher", status=404)
@@ -442,6 +592,121 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(sorted(response.status_code for response in replies), [200, 409])
         result = self.api("GET", f"/submissions/{attempt['id']}/result")
         self.assertFalse(result["passed"])
+
+    def examples_of(self, attempt):
+        with self.engine.connect() as db:
+            return db.execute(select(grading_examples).where(
+                grading_examples.c.submission_id == UUID(attempt["id"]),
+            )).mappings().all()
+
+    def item(self, status, code="A", question_id=None):
+        return {"question_id": question_id or self.rubric[0]["question_id"], "item_code": code, "status": status}
+
+    def test_teacher_item_decisions_become_examples_for_later_grading(self):
+        first = self.prepare_grading()
+        with patch("workers.grading.pipeline.configured_providers", return_value=[FakeOCR(status="not_met")]):
+            process(self.engine, UUID(first["id"]))
+        path = f"/submissions/{first['id']}/review"
+        self.api("POST", path, self.review_request(items=[self.item("met", code="Z")]), actor="teacher", status=422)
+        self.api("POST", path, self.review_request(items=[self.item("met"), self.item("not_met")]),
+                 actor="teacher", status=422)
+        self.assertEqual(self.api("GET", path, actor="teacher")["history"], [], "a rejected review leaves nothing")
+        self.api("POST", path, self.review_request(score="2", items=[self.item("met")]), actor="teacher")
+        saved = self.examples_of(first)
+        self.assertEqual([(row["status"], row["ai_status"], row["excerpt"]) for row in saved], [("met", "not_met", "x=1")])
+        self.assertEqual(saved[0]["criterion"], "Đúng")
+        self.assertEqual(saved[0]["prompt"], "Giải x+2=3")
+        self.api("POST", path, self.review_request(revision=1, score="0", items=[self.item("not_met")]), actor="teacher")
+        self.assertEqual([row["status"] for row in self.examples_of(first)], ["not_met"], "a new review replaces examples")
+        self.assertEqual(self.api("GET", path, actor="teacher")["item_decisions"], [{
+            "question_id": self.rubric[0]["question_id"], "item_code": "A", "status": "not_met",
+        }])
+        self.api("POST", path, self.review_request(revision=2, score="2", items=[self.item("met")]), actor="teacher")
+
+        self.assignment_id, _ = self.create_assignment()
+        second = self.prepare_grading()
+        provider = FakeOCR()
+        with patch("workers.grading.pipeline.configured_providers", return_value=[provider]):
+            process(self.engine, UUID(second["id"]))
+        self.assertEqual(provider.criteria[0]["items"][0]["teacher_examples"], [{
+            "student_work": "x=1", "teacher_decision": "met", "teacher_corrected_ai": True, "same_question": True,
+        }])
+        audit = self.api("GET", f"/submissions/{second['id']}/result", actor="teacher")["audit"]
+        self.assertEqual(audit["provider_calls"][0]["examples"], 1)
+        self.assertEqual(audit["prompt_version"], "ocr-evidence-v5")
+
+        # Ví dụ chỉ thuộc giáo viên của lớp; bài đang chấm không tự làm ví dụ cho chính nó.
+        with patch.object(example_search, "teacher_of", return_value=uuid4()):
+            self.assertEqual(example_search.retrieve(self.engine, UUID(second["id"]), self.snapshot_of(second)), {})
+        self.assertEqual(example_search.retrieve(self.engine, UUID(first["id"]), self.snapshot_of(first)), {})
+
+    def snapshot_of(self, attempt):
+        with self.engine.connect() as db:
+            version = db.scalar(select(submissions.c.rubric_version_id).where(submissions.c.id == UUID(attempt["id"])))
+            return Snapshot.model_validate(db.scalar(select(versions.c.snapshot).where(versions.c.id == version)))
+
+    def test_edited_criteria_use_only_similar_examples_and_search_failures_are_ignored(self):
+        first = self.prepare_grading()
+        with patch("workers.grading.pipeline.configured_providers", return_value=[FakeOCR()]):
+            process(self.engine, UUID(first["id"]))
+        self.api("POST", f"/submissions/{first['id']}/review", self.review_request(score="2", items=[self.item("met")]),
+                 actor="teacher")
+        other = self.api("POST", "/question-sets", {"title": "Bộ khác", "questions": [{
+            "prompt_md": "Giải x+5=6", "answer_key": "x=1", "max_score": "2", "topic_id": self.topic["id"],
+        }]}, actor="teacher", status=201)["questions"][0]["id"]
+        self.rubric = [
+            {"question_id": self.rubric[0]["question_id"], "items": [{"code": "A", "description": "Đúng và đủ", "points": "2"}]},
+            {"question_id": other, "items": [{"code": "K", "description": "Tìm đúng x", "points": "2"}]},
+        ]
+        self.settings["questions"] = self.rubric
+        self.settings["pass_score"] = "1"
+        self.assignment_id, _ = self.create_assignment()
+        second = self.prepare_grading()
+        snapshot = self.snapshot_of(second)
+        same = lambda model, texts: [[1.0] + [0.0] * 767 for _ in texts]
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "k"}), patch.object(example_search, "embed", side_effect=same) as embed:
+            with self.assertNoLogs("workers.grading.examples", "WARNING"):
+                found = example_search.retrieve(self.engine, UUID(second["id"]), snapshot)
+        first_question, other_question = (UUID(question["question_id"]) for question in self.rubric)
+        self.assertNotIn((first_question, "A"), found, "an edited criterion does not reuse the old decision")
+        self.assertEqual(found[(other_question, "K")][0].same_question, False)
+        self.assertEqual(found[(other_question, "K")][0].status, "met")
+        self.assertEqual(embed.call_count, 2)
+        with self.engine.connect() as db:
+            stored = db.execute(select(grading_examples.c.embedding_model).where(
+                grading_examples.c.submission_id == UUID(first["id"]))).scalar_one()
+        self.assertEqual(stored, "gemini-embedding-001")
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "k"}), patch.object(example_search, "embed", side_effect=same) as embed:
+            example_search.retrieve(self.engine, UUID(second["id"]), snapshot)
+        self.assertEqual(embed.call_count, 1, "stored example embeddings are reused")
+
+        orthogonal = lambda model, texts: [[0.0, 1.0] + [0.0] * 766 for _ in texts]
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "k"}), patch.object(example_search, "embed", side_effect=orthogonal):
+            self.assertEqual(example_search.retrieve(self.engine, UUID(second["id"]), snapshot), {})
+        provider = FakeOCR()
+        with (
+            patch("workers.grading.pipeline.configured_providers", return_value=[provider]),
+            patch("workers.grading.worker.retrieve", side_effect=RuntimeError("database hiccup")),
+        ):
+            process(self.engine, UUID(second["id"]))
+        self.assertEqual(provider.calls, 1, "grading continues without examples")
+        self.assertNotIn("teacher_examples", provider.criteria[0]["items"][0])
+
+    def test_purge_removes_examples_taken_from_the_submission(self):
+        attempt = self.prepare_grading()
+        with patch("workers.grading.pipeline.configured_providers", return_value=[FakeOCR()]):
+            process(self.engine, UUID(attempt["id"]))
+        self.api("POST", f"/submissions/{attempt['id']}/review", self.review_request(items=[self.item("met")]),
+                 actor="teacher")
+        self.assertEqual(len(self.examples_of(attempt)), 1)
+        clock = datetime(2081, 1, 1, tzinfo=timezone.utc)
+        owner = UUID(self.users["student"]["id"])
+        self.assertEqual(schedule(self.engine, student=owner, days=None, limit=100, clock=clock, apply=True), 1)
+        bucket = LocalStorage(self.storage, self.secret.encode())
+        removed, failures = purge(self.engine, bucket, clock=clock + timedelta(minutes=5), limit=1000, apply=True)
+        self.assertEqual(failures, 0)
+        self.assertGreaterEqual(removed, 1)
+        self.assertEqual(self.examples_of(attempt), [])
 
     def test_recommendations_and_signed_playback_are_scoped_to_class(self):
         attempt = self.prepare_grading()
@@ -568,7 +833,7 @@ class FakeOCR:
         self.error = error
         self.payload = Extraction.model_validate({
             "questions": [{
-                "question": 1, "recognition": recognition,
+                "question": 1, "recognition": recognition, "transcript": "x + 2 = 3\n$x = 1$",
                 "items": [{
                     "item": item, "status": status, "confidence": .98,
                     "page": 1, "bbox": [.1, .1, .8, .3], "excerpt": "x=1",

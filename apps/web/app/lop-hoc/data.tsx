@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { request } from "./request";
+import type { StudyNotes } from "./result-detail";
 import { useSession } from "./session";
 
 export type Classroom = { id: string; name: string; school_year: string; join_code?: string };
@@ -9,8 +10,17 @@ export type Topic = { id: string; name: string; slug: string; grade_level: numbe
 export type RubricItem = { code: string; description: string; points: string; required: boolean };
 export type Question = {
   topic_id: string | null; prompt_md: string; answer_key: string; max_score: string; rubric?: RubricItem[];
+  /** Công thức, kiến thức liên quan AI soạn sẵn cho học sinh ôn sau khi nộp bài. */
+  study_notes?: StudyNotes | null;
 };
-export type QuestionSet = { id: string; title: string; description: string; questions?: (Question & { id: string })[] };
+export type QuestionSet = {
+  id: string; title: string; description: string; questions?: (Question & { id: string })[];
+  /** Phân tích tệp đề + barem chạy ngầm: processing → ready | failed. */
+  status?: "draft" | "processing" | "ready" | "failed"; import_error?: string | null; import_warnings?: string[] | null;
+  question_count?: number;
+  /** AI soạn kiến thức liên quan, chạy ngầm sau khi phân tích xong. */
+  notes_status?: "pending" | "ready" | "failed" | null;
+};
 
 type Data = {
   loading: boolean;

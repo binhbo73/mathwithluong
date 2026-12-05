@@ -6,15 +6,15 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import Field, field_validator
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 from starlette.concurrency import run_in_threadpool
 
 from .assignment_schema import Snapshot, assignments, versions
 from .auth import Actor, User
 from .catalog import Input
-from .catalog_schema import classes, memberships
+from .catalog_schema import classes, memberships, questions as bank_questions
 from .database import Database
-from .grading_schema import grade_evidence, grading_runs
+from .grading_schema import grade_evidence, grading_examples, grading_runs
 from .review_results import automatic_result, latest_review, public_review
 from .submission_files import MAX_BYTES, MAX_PAGES, InvalidFile, check_file
 from .submission_scan import scan_upload
@@ -75,10 +75,18 @@ def digest_view(row, db: Database):
     )}
     result["version_no"] = version
     result["files"] = [dict(item) for item in files]
+    if row["status"] == "returned":
+        result["return_reason"] = row["return_reason"]
     if row["status"] == "queued":
         sent = db.scalar(select(grading_jobs.c.dispatched_at).where(grading_jobs.c.submission_id == row["id"]))
         result["queue_status"] = "dispatched" if sent is not None else "pending"
     return result
+
+
+# Lượt không tính vào số lượt nộp: giáo viên trả lại, hoặc học sinh rút về để sửa trước khi có điểm.
+NOT_COUNTED = ("returned", "withdrawn")
+# Học sinh được rút bài để sửa khi bài chưa có điểm hiện cho em (đang chờ chấm, đang chấm, chờ giáo viên duyệt).
+WITHDRAWABLE = ("queued", "grading", "review")
 
 
 def owned(actor: User):
@@ -123,7 +131,11 @@ def start(data: StartInput, actor: Actor, db: Database):
     if last is not None and last["status"] == "draft":
         raise HTTPException(409, "Đã có lượt nộp đang soạn. Hãy mở lại lượt đó.")
     number = 1 if last is None else last["attempt_no"] + 1
-    if number > version["snapshot"]["max_attempts"]:
+    # Lượt giáo viên trả lại (ảnh không đọc được) và lượt học sinh tự rút để sửa không tính vào số lượt.
+    used = db.scalar(select(func.count()).select_from(submissions).where(
+        submissions.c.assignment_id == data.assignment_id, owned(actor), submissions.c.status.not_in(NOT_COUNTED),
+    ))
+    if used >= version["snapshot"]["max_attempts"]:
         raise HTTPException(409, "Đã hết lượt nộp")
     row = db.execute(insert(submissions).values(
         id=uuid4(), assignment_id=data.assignment_id, rubric_version_id=version["id"],
@@ -157,6 +169,23 @@ def visible_submission(submission_id: UUID, actor: User, db: Database):
     return row
 
 
+@router.post("/{submission_id}/withdraw")
+def withdraw(submission_id: UUID, actor: Actor, db: Database):
+    """Học sinh rút bài đã nộp để sửa và nộp lại. Chỉ khi chưa có điểm và còn hạn; lượt rút không tính vào số lượt.
+
+    Máy chấm chỉ xử lý bài ở trạng thái chờ chấm/đang chấm, nên bài đã rút sẽ không bị ghi điểm nữa.
+    """
+    row = lock_submission(submission_id, actor, db)
+    if row["status"] not in WITHDRAWABLE:
+        raise HTTPException(409, "Chỉ sửa được bài đang chờ chấm hoặc chờ thầy cô duyệt, chưa có điểm")
+    snapshot = db.scalar(select(versions.c.snapshot).where(versions.c.id == row["rubric_version_id"]))
+    check_window(snapshot, now())
+    db.execute(delete(grading_jobs).where(grading_jobs.c.submission_id == submission_id))
+    changed = db.execute(update(submissions).where(submissions.c.id == submission_id).values(status="withdrawn")
+                         .returning(submissions)).mappings().one()
+    return digest_view(changed, db)
+
+
 @router.get("/{submission_id}/status")
 def status(submission_id: UUID, actor: Actor, db: Database):
     row = visible_submission(submission_id, actor, db)
@@ -165,6 +194,16 @@ def status(submission_id: UUID, actor: Actor, db: Database):
 
 @router.get("/{submission_id}/result")
 def result(submission_id: UUID, actor: Actor, db: Database):
+    """Điểm kèm kết quả từng mục barem và kiến thức liên quan, để học sinh xem lại bài."""
+    found = submission_result(submission_id, actor, db)
+    row = visible_submission(submission_id, actor, db)
+    run = db.execute(select(grading_runs).where(grading_runs.c.submission_id == submission_id)).mappings().one()
+    attach_breakdown(found, row, run, actor, db)
+    return found
+
+
+def submission_result(submission_id: UUID, actor: User, db: Database) -> dict:
+    """Điểm của lượt nộp (tự chấm hoặc đã duyệt). Dùng cho tệp xuất dữ liệu và trang duyệt bài."""
     row = visible_submission(submission_id, actor, db)
     if row["status"] not in ("graded", "approved") and not (row["status"] == "review" and actor.role == "teacher"):
         raise HTTPException(409, "Chưa có kết quả được phép hiển thị")
@@ -172,10 +211,12 @@ def result(submission_id: UUID, actor: Actor, db: Database):
     automatic = automatic_result(run, db)
     final = latest_review(submission_id, db) if row["status"] == "approved" else None
     scores = final["after_result"] if final else automatic
+    # Bản chép bài của AI luôn lấy từ lần chấm máy, kể cả khi điểm đã được giáo viên duyệt lại.
+    transcripts = {item["question_id"]: item.get("transcript") for item in automatic["questions"]}
     result = {
         "submission_id": submission_id, "rubric_version_id": row["rubric_version_id"],
         "status": row["status"], "total": scores["total"], "passed": scores["passed"],
-        "questions": scores["questions"],
+        "questions": [{**item, "transcript": transcripts.get(item["question_id"])} for item in scores["questions"]],
     }
     if actor.role == "teacher":
         result["review_reasons"] = run["review_reasons"]
@@ -189,6 +230,51 @@ def result(submission_id: UUID, actor: Actor, db: Database):
             grade_evidence.c.grading_run_id == run["id"]
         )).mappings()]
     return result
+
+
+def attach_breakdown(result: dict, row, run, actor: User, db: Database) -> None:
+    """Thêm cho mỗi câu: kết quả từng mục barem (đạt/chưa đạt) và kiến thức liên quan do AI soạn sẵn.
+
+    Nội dung mục barem và đáp án chỉ hiện khi học sinh đã hết lượt nộp hoặc đã quá hạn, để học sinh còn lượt không
+    chép barem rồi nộp lại. Giáo viên luôn thấy đủ.
+    """
+    snapshot = Snapshot.model_validate(db.scalar(select(versions.c.snapshot).where(
+        versions.c.id == row["rubric_version_id"])))
+    statuses = {(item["question_id"], item["item_code"]): item["status"] for item in db.execute(select(
+        grade_evidence.c.question_id, grade_evidence.c.item_code, grade_evidence.c.status,
+    ).where(grade_evidence.c.grading_run_id == run["id"])).mappings()}
+    if row["status"] == "approved":
+        # Giáo viên đã xác nhận từng mục khi duyệt: dùng kết luận của giáo viên.
+        final = latest_review(row["id"], db)
+        result["feedback"] = (final["after_result"].get("feedback") or None) if final else None
+        statuses.update({(item["question_id"], item["item_code"]): item["status"] for item in db.execute(select(
+            grading_examples.c.question_id, grading_examples.c.item_code, grading_examples.c.status,
+        ).where(grading_examples.c.submission_id == row["id"])).mappings()})
+    if actor.role == "teacher" or row["status"] == "approved":
+        # Giáo viên đã duyệt: công bố đầy đủ barem, đáp án và hướng dẫn cho học sinh.
+        reveal = True
+    else:
+        used = db.scalar(select(func.count()).select_from(submissions).where(
+            submissions.c.assignment_id == row["assignment_id"], submissions.c.student_id == row["student_id"],
+            submissions.c.status.not_in((*NOT_COUNTED, "draft")),
+        ))
+        reveal = used >= snapshot.max_attempts or now() > snapshot.due_at
+    notes = {str(item["id"]): item["study_notes"] for item in db.execute(select(
+        bank_questions.c.id, bank_questions.c.study_notes,
+    ).where(bank_questions.c.id.in_([question.question_id for question in snapshot.questions]))).mappings()}
+    by_id = {str(question.question_id): question for question in snapshot.questions}
+    result["reveal"] = reveal
+    for entry in result["questions"]:
+        question = by_id.get(str(entry["question_id"]))
+        if question is None:
+            continue
+        entry["items"] = [{
+            "code": item.code, "points": str(item.points), "required": item.required,
+            "status": statuses.get((question.question_id, item.code), "uncertain"),
+            "description": item.description if reveal else None,
+        } for item in question.items]
+        entry["answer_key"] = question.answer_key if reveal else None
+        entry["study_notes"] = notes.get(str(question.question_id))
 
 
 @router.post("/{submission_id}/files/presign")

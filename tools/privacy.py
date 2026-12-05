@@ -10,9 +10,9 @@ from fastapi import HTTPException
 from sqlalchemy import delete, insert, or_, select, update
 
 from apps.api.assignment_schema import versions
-from apps.api.catalog_schema import memberships
+from apps.api.catalog_schema import memberships, student_profiles
 from apps.api.database import database_engine
-from apps.api.grading_schema import grade_evidence, grading_runs, question_grades
+from apps.api.grading_schema import grade_evidence, grading_examples, grading_runs, question_grades
 from apps.api.privacy_schema import deletions
 from apps.api.review_schema import review_actions
 from apps.api.submission_schema import grading_jobs, submission_files, submissions
@@ -49,6 +49,7 @@ def schedule(engine, *, clock: datetime, student: UUID | None, days: int | None,
             return len(ids)
         if student is not None:
             db.execute(delete(memberships).where(memberships.c.user_id == student))
+            db.execute(delete(student_profiles).where(student_profiles.c.user_id == student))
         ids = list(db.scalars(update(submissions).where(
             submissions.c.id.in_(ids), submissions.c.status != "deleting",
         ).values(status="deleting").returning(submissions.c.id)))
@@ -82,6 +83,7 @@ def purge(engine, bucket, *, clock: datetime, limit: int, apply: bool) -> tuple[
                 bucket.delete_sealed(submission_id)
                 runs = select(grading_runs.c.id).where(grading_runs.c.submission_id == submission_id)
                 db.execute(delete(review_actions).where(review_actions.c.submission_id == submission_id))
+                db.execute(delete(grading_examples).where(grading_examples.c.submission_id == submission_id))
                 db.execute(delete(grade_evidence).where(grade_evidence.c.grading_run_id.in_(runs)))
                 db.execute(delete(question_grades).where(question_grades.c.grading_run_id.in_(runs)))
                 for table in (grading_runs, grading_jobs, submission_files, deletions):

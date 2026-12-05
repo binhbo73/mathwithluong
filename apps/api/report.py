@@ -22,7 +22,7 @@ router = APIRouter(tags=["privacy"])
 
 STATUS = {
     "draft": "Đang soạn", "queued": "Đã nộp, chờ chấm", "grading": "Đang chấm", "review": "Chờ giáo viên duyệt",
-    "graded": "Có điểm tạm tính", "approved": "Đã duyệt điểm",
+    "graded": "Có điểm tạm tính", "approved": "Đã duyệt điểm", "returned": "Giáo viên yêu cầu nộp lại", "withdrawn": "Học sinh đã rút để nộp lại",
 }
 
 

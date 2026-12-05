@@ -31,11 +31,29 @@ async function auth(grant: "password" | "refresh_token", body: Record<string, st
     body: JSON.stringify(body),
   });
   if (!response.ok) {
+    const detail = await response.json().catch(() => ({})) as { error_code?: string; msg?: string; error_description?: string };
+    if (detail.error_code === "user_banned" || /banned/i.test(detail.msg ?? detail.error_description ?? "")) {
+      throw new Error("Tài khoản đang bị khoá. Hãy liên hệ thầy/cô.");
+    }
     throw new Error(grant === "password"
-      ? "Email hoặc mật khẩu chưa đúng."
+      ? "Tên đăng nhập hoặc mật khẩu chưa đúng."
       : "Phiên đăng nhập đã hết hạn, hãy đăng nhập lại.");
   }
   return response.json();
+}
+
+/** Học sinh do giáo viên tạo đăng nhập bằng tên đăng nhập, ứng với email nội bộ trên máy chủ (STUDENT_EMAIL_DOMAIN). */
+export const STUDENT_EMAIL_DOMAIN = process.env.NEXT_PUBLIC_STUDENT_EMAIL_DOMAIN || "hocsinh.invalid";
+
+export function loginEmail(login: string) {
+  const value = login.trim().toLowerCase();
+  return value.includes("@") ? value : `${value}@${STUDENT_EMAIL_DOMAIN}`;
+}
+
+/** Email nội bộ của học sinh hiện thành tên đăng nhập. */
+export function displayLogin(email: string) {
+  const suffix = `@${STUDENT_EMAIL_DOMAIN}`;
+  return email.toLowerCase().endsWith(suffix) ? email.slice(0, -suffix.length) : email;
 }
 
 function toSession(reply: AuthReply, user: Session["user"]): Session {
@@ -122,7 +140,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("storage", sync);
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (login: string, password: string) => {
+    const email = loginEmail(login);
     const reply = await auth("password", { email, password });
     const me = await request<{ id: string; role: Role }>(reply.access_token, "/me");
     apply(toSession(reply, { id: me.id, role: me.role, email: reply.user?.email ?? email }));

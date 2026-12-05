@@ -6,7 +6,7 @@ from unittest.mock import patch
 from httpx import Response
 
 from workers.grading.preprocess import Page
-from workers.grading.providers import Gemini, ProviderError, configured_providers
+from workers.grading.providers import CONSTRAINTS, Extraction, Gemini, ProviderError, configured_providers
 
 
 class GeminiContractTests(unittest.TestCase):
@@ -29,6 +29,35 @@ class GeminiContractTests(unittest.TestCase):
         self.assertNotIn("test-key", post.call_args.args[0])
         self.assertEqual(output.model_version, "example-v1")
         self.assertEqual(output.usage["totalTokenCount"], 15)
+
+    def test_schema_sent_to_gemini_has_no_bounds_but_output_is_still_checked(self):
+        response = Response(200, json={"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": json.dumps({
+            "questions": [{"question": 1, "recognition": 1.7, "items": []}], "warnings": [],
+        })}]}}]})
+        with patch("workers.grading.providers.httpx.post", return_value=response) as post:
+            with self.assertRaises(ProviderError) as caught:
+                Gemini("example", "test-key").extract([Page(1, b"jpeg")], [])
+        self.assertEqual(caught.exception.code, "ocr_invalid_output")
+        schema = post.call_args.kwargs["json"]["generationConfig"]["responseJsonSchema"]
+
+        def keys(node):
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    yield key
+                    yield from keys(value)
+            elif isinstance(node, list):
+                for value in node:
+                    yield from keys(value)
+
+        self.assertFalse(CONSTRAINTS & set(keys(schema)))
+        full = Extraction.model_json_schema()
+        self.assertEqual(schema["required"], full["required"])
+        for name, definition in full["$defs"].items():
+            # Bản chép bài có giá trị mặc định cho dữ liệu cũ nhưng luôn bắt buộc khi gửi Gemini.
+            expected = definition["required"] + (["transcript"] if name == "QuestionEvidence" else [])
+            self.assertEqual(schema["$defs"][name]["required"], expected)
+            self.assertEqual(set(schema["$defs"][name]["properties"]), set(definition["properties"]))
+        self.assertIn("from 0 to 1", post.call_args.kwargs["json"]["systemInstruction"]["parts"][0]["text"])
 
     def test_model_score_is_rejected_and_rate_limit_is_retryable(self):
         injected = Response(200, json={

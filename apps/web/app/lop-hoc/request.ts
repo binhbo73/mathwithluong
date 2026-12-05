@@ -1,4 +1,4 @@
-export async function request<T>(token: string, path: string, body?: unknown, method?: "PUT"): Promise<T> {
+export async function request<T>(token: string, path: string, body?: unknown, method?: "PUT" | "PATCH" | "DELETE"): Promise<T> {
   const response = await fetch(`/api/backend${path}`, {
     method: method ?? (body === undefined ? "GET" : "POST"),
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -32,6 +32,7 @@ async function readResponse<T>(response: Response): Promise<T> {
     }
     throw new Error(response.status === 413 ? "Tệp quá lớn (tối đa 10 MB)." : "Không thể lưu. Kiểm tra lại dữ liệu đã nhập.");
   }
+  if (response.status === 204) return undefined as T;
   return response.json();
 }
 
@@ -54,4 +55,18 @@ export function saveDownload(blob: Blob, filename: string) {
   link.download = filename;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Gửi tệp và nhận lại tệp nhị phân (ví dụ bản PDF dựng từ Word). Lỗi trả về giống `uploadFile`. */
+export async function uploadForBlob(token: string, path: string, file: File, signal?: AbortSignal): Promise<Blob> {
+  const separator = path.includes("?") ? "&" : "?";
+  const response = await fetch(`/api/backend${path}${separator}filename=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": file.type || "application/octet-stream" },
+    body: file,
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) await readResponse(response);
+  return response.blob();
 }

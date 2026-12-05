@@ -4,6 +4,9 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Icon } from "../icons";
 import { FileImport, ImportReport } from "./file-import";
 import { request, uploadFile } from "./request";
+import { AnswerGuide } from "./answer-guide";
+import { MathText, PromptText } from "./math-text";
+import { SourceView } from "./source-view";
 import { Submission } from "./submission";
 import { Badge, Drawer, EmptyState, PageHeader, SearchBox, SkeletonRows, Tabs, normalize, useToast } from "./ui";
 
@@ -20,7 +23,11 @@ type Saved = {
   id: string; class_id: string; revision: number; published_version: number;
   draft: Draft; publication_errors: string[];
 };
-type StudentAssignment = Settings & { id: string; class_id: string; version_no: number; questions: Source[] };
+type StudentAssignment = Settings & {
+  id: string; class_id: string; version_no: number; questions: Source[];
+  /** Có tệp đề gốc (PDF, ảnh hoặc Word đổi sang PDF) để xem đúng như bản in. */
+  has_source?: boolean;
+};
 type Version = { version_no: number; draft_revision: number; published_at: string; snapshot: Draft };
 type Preview = { total: string; passed: boolean | null; review_reasons: string[] };
 type RubricImport = {
@@ -29,7 +36,7 @@ type RubricImport = {
 };
 type Props = {
   token: string; teacher: boolean; classes: { id: string; name: string }[];
-  sets: { id: string; title: string }[];
+  sets: { id: string; title: string; status?: string }[];
   initialOpen?: string | null; startNew?: boolean;
 };
 
@@ -273,10 +280,13 @@ export function Assignments({ token, teacher, classes, sets, initialOpen, startN
       <Drawer open={Boolean(working)} onClose={() => setWorking(null)} size="xl" title={working?.title ?? ""}
         description={working ? `${className(working.class_id)} · Hạn nộp ${formatTime(working.due_at)} · Tối đa ${working.max_attempts} lượt` : undefined}>
         {working && <>
-          <ol className="question-list">{working.questions.map((question, index) => <li key={question.question_id}>
-            <div className="question-head"><span className="question-no">Câu {index + 1}</span><Badge tone="red">{question.max_score} điểm</Badge></div>
-            <p className="question-prompt">{question.prompt_md}</p>
-          </li>)}</ol>
+          <SourceView token={token} assignmentId={working.id} hasSource={Boolean(working.has_source)}>
+            <ol className="question-list">{working.questions.map((question, index) => <li key={question.question_id}>
+              <div className="question-head"><span className="question-no">Câu {index + 1}</span><Badge tone="red">{question.max_score} điểm</Badge></div>
+              <p className="question-prompt"><PromptText text={question.prompt_md} /></p>
+            </li>)}</ol>
+          </SourceView>
+          <AnswerGuide questions={working.questions} open />
           <Submission token={token} assignmentId={working.id} dueAt={working.due_at}
             maxAttempts={working.max_attempts} allowLate={working.allow_late} />
         </>}
@@ -350,6 +360,7 @@ export function Assignments({ token, teacher, classes, sets, initialOpen, startN
         <h1>{saved ? draft.title || "Bài giao" : "Bài giao mới"}</h1>
         <p>{saved ? <>{status(saved)} · {className(saved.class_id)}</> : "Điền thông tin, chọn câu hỏi rồi đặt barem cho từng câu."}</p>
       </div>
+
     </header>
 
     <div className="editor-layout">
@@ -394,7 +405,9 @@ export function Assignments({ token, teacher, classes, sets, initialOpen, startN
                 });
               }}>
                 <option value="">Chọn một bộ đề</option>
-                {sets.map((set) => <option value={set.id} key={set.id}>{set.title}</option>)}
+                {sets.map((set) => <option value={set.id} key={set.id} disabled={Boolean(set.status && set.status !== "ready")}>
+                  {set.title}{set.status === "processing" ? " (đang phân tích…)" : set.status === "failed" ? " (lỗi phân tích)" : ""}
+                </option>)}
               </select></label>
               {remaining.length > 0 && <div className="source-list">
                 <div className="source-tools">
@@ -412,7 +425,7 @@ export function Assignments({ token, teacher, classes, sets, initialOpen, startN
                 {matching.slice(0, 60).map((source) => <button type="button" key={source.question_id} className="source-chip"
                   disabled={room <= 0}
                   onClick={() => edit({ questions: [...draft.questions, fromSource(source)] })}>
-                  <Icon name="plus" width={14} height={14} /><span>{source.prompt_md}</span><em>{source.max_score}đ</em>
+                  <Icon name="plus" width={14} height={14} /><span><PromptText text={source.prompt_md} /></span><em>{source.max_score}đ</em>
                 </button>)}
                 <p className="source-more">
                   {matching.length > 60 ? `Đang hiện 60/${matching.length} câu, gõ để tìm hoặc thêm theo khoảng số câu. ` : ""}
@@ -440,7 +453,7 @@ export function Assignments({ token, teacher, classes, sets, initialOpen, startN
               return <details className="rubric-question" key={question.question_id} open={!balanced}>
                 <summary>
                   <span className="question-no">Câu {position + 1}</span>
-                  <span className="rubric-prompt">{question.prompt_md}</span>
+                  <span className="rubric-prompt"><PromptText text={question.prompt_md} /></span>
                   <Badge tone={balanced ? "green" : "amber"}>{itemTotal}/{question.max_score} điểm</Badge>
                 </summary>
                 <div className="rubric-items">
@@ -509,8 +522,8 @@ export function Assignments({ token, teacher, classes, sets, initialOpen, startN
             <summary>Phiên bản {version.version_no} · {formatTime(version.published_at)}</summary>
             <p>Điểm đạt {version.snapshot.pass_score}</p>
             <ol>{version.snapshot.questions.map((question) => <li key={question.question_id}>
-              {question.prompt_md}
-              <ul>{question.items.map((item) => <li key={item.code}>{item.description} · {item.points} điểm{item.required ? " · Bắt buộc" : ""}</li>)}</ul>
+              <PromptText text={question.prompt_md} />
+              <ul>{question.items.map((item) => <li key={item.code}><MathText text={item.description} /> · {item.points} điểm{item.required ? " · Bắt buộc" : ""}</li>)}</ul>
             </li>)}</ol>
           </details>)}
         </section>}

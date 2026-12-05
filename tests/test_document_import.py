@@ -14,7 +14,9 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from apps.api.database import database_engine
-from apps.api.document_import import ImportFailed, parse_question_set, parse_rubric, read_document
+from apps.api.document_import import (
+    ImportFailed, parse_question_set, parse_rubric, preview_document, read_document,
+)
 from apps.api.main import app
 
 W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ' \
@@ -230,8 +232,8 @@ class QuestionSetFormats(unittest.TestCase):
         env = {"IMPORT_EXTERNAL_OCR": "gemini", "GEMINI_API_KEY": "k", "GEMINI_MODEL": "gemini-test"}
 
         class Reply:
-            def raise_for_status(self):
-                pass
+            status_code = 200
+            is_success = True
 
             def json(self):
                 return {"candidates": [{"content": {"parts": [{"text": "Câu 1 (2 điểm). Tính 1+1\nĐáp án: 2"}]}}]}
@@ -240,6 +242,33 @@ class QuestionSetFormats(unittest.TestCase):
             result = parse_question_set(read_document(buffer.getvalue(), "anh-chup.jpg"), [])
         self.assertEqual(result["questions"][0]["answer_key"], "2")
         self.assertIn("gemini-test", post.call_args.args[0])
+
+    def test_ocr_falls_back_to_the_next_model_and_reports_busy(self):
+        from apps.api.document_import import OCRBusy, ocr_images
+        env = {"IMPORT_EXTERNAL_OCR": "gemini", "GEMINI_API_KEY": "k", "IMPORT_OCR_MODEL": "m-one,m-two",
+               "GEMINI_MODEL": "", "GEMINI_FALLBACK_MODEL": "", "IMPORT_AI_MODEL": ""}
+
+        class Reply:
+            def __init__(self, status, text=""):
+                self.status_code, self.is_success, self.text_value = status, status == 200, text
+                self.headers = {"retry-after": "7"}
+
+            def json(self):
+                if self.status_code != 200:
+                    return {"error": {}}
+                return {"candidates": [{"content": {"parts": [{"text": self.text_value}]}}]}
+
+        image = Image.new("RGB", (40, 40), "white")
+        replies = [Reply(503), Reply(200, "Câu 1. Tính 1+1")]
+        with patch.dict(os.environ, env), patch("apps.api.document_import.httpx.post", side_effect=replies) as post:
+            self.assertIn("Câu 1", ocr_images([image]))
+        self.assertIn("m-two", post.call_args.args[0])
+
+        with patch.dict(os.environ, env), patch("apps.api.document_import.httpx.post",
+                                                side_effect=[Reply(429), Reply(503), Reply(503), Reply(503)]):
+            with self.assertRaises(OCRBusy) as caught:
+                ocr_images([image])
+        self.assertEqual(caught.exception.retry_after, 7)
 
     def test_rejects_unreadable_files(self):
         for content in (b"", b"\x00\x01\x02binary\x00", b"PK\x03\x04broken"):
@@ -292,6 +321,42 @@ class RubricFormats(unittest.TestCase):
             parse_rubric(read_document("Câu 1\nGiải đúng\n".encode(), "b.txt"))
 
 
+class SourcePreview(unittest.TestCase):
+    def test_word_keeps_text_and_equations(self):
+        equation = ('<w:p><w:r><w:t xml:space="preserve">Câu 1 (2 điểm). Giải </w:t></w:r>'
+                    '<m:oMath><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>'
+                    '<m:r><m:t>=4</m:t></m:r></m:oMath></w:p>')
+        result = preview_document(docx(equation + para("Đáp án: x = ±2")), "de.docx")
+        self.assertEqual(result["kind"], "text")
+        self.assertIn("Câu 1 (2 điểm). Giải x^2=4", result["text"])
+        self.assertIn("Đáp án: x = ±2", result["text"])
+        self.assertIsNone(result["rows"])
+        self.assertFalse(result["truncated"])
+
+    def test_spreadsheet_is_a_table(self):
+        result = preview_document(xlsx([["Câu", "Đề bài", "Điểm"], ["1", "Tính 2+2", "1"]]), "de.xlsx")
+        self.assertEqual(result["kind"], "table")
+        self.assertEqual(result["rows"], [["Câu", "Đề bài", "Điểm"], ["1", "Tính 2+2", "1"]])
+
+    def test_pdf_and_images_are_shown_by_the_browser_without_ocr(self):
+        buffer = io.BytesIO()
+        Image.new("RGB", (20, 20), "white").save(buffer, format="PNG")
+        with patch("apps.api.document_import.ocr_images") as ocr:
+            self.assertEqual(preview_document(text_pdf(["Cau 1"]), "de.pdf")["kind"], "pdf")
+            self.assertEqual(preview_document(buffer.getvalue(), "anh.png")["kind"], "image")
+        ocr.assert_not_called()
+
+    def test_json_long_text_and_bad_files(self):
+        result = preview_document(json.dumps({"title": "Đề"}).encode(), "de.json")
+        self.assertIn('"title": "Đề"', result["text"])
+        result = preview_document(("Câu 1. " + "x" * 250_000).encode(), "de.txt")
+        self.assertTrue(result["truncated"])
+        self.assertEqual(len(result["text"]), 200_000)
+        for content in (b"", b"PKbroken"):
+            with self.subTest(content=content), self.assertRaises(ImportFailed):
+                preview_document(content, "x.docx")
+
+
 class ImportEndpoints(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -329,3 +394,35 @@ class ImportEndpoints(unittest.TestCase):
         self.assertEqual(failed.status_code, 422)
         self.assertIn("Câu 1", failed.json()["detail"])
         self.assertEqual(self.post("/imports/rubric", b"x" * (10 * 1024 * 1024 + 1)).status_code, 413)
+
+    def test_source_preview_endpoint(self):
+        response = self.post("/imports/preview", QUESTION_TEXT.encode())
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["kind"], "text")
+        self.assertIn("Câu 2. Rút gọn", response.json()["text"])
+        self.assertEqual(self.post("/imports/preview", QUESTION_TEXT.encode(), actor="student").status_code, 403)
+        self.assertEqual(self.post("/imports/preview", b"PKbroken", filename="de.docx").status_code, 422)
+
+
+    def test_render_endpoint_returns_the_original_as_pdf(self):
+        from apps.api.document_render import RenderFailed, RenderUnavailable
+        word = docx(para("Câu 1. Tính 2 + 3."))
+        with patch("apps.api.imports.to_pdf", return_value=b"%PDF-1.7 ban goc") as convert:
+            response = self.post("/imports/render", word, filename="De.docx")
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.headers["content-type"], "application/pdf")
+            self.assertIn("no-store", response.headers["cache-control"])
+            self.assertEqual(response.content, b"%PDF-1.7 ban goc")
+            convert.assert_called_once_with(word, "De.docx")
+            self.assertEqual(self.post("/imports/render", word, actor="student", filename="De.docx").status_code, 403)
+            self.assertEqual(self.post("/imports/render", b"%PDF-1.7", filename="de.pdf").status_code, 415)
+        with patch("apps.api.imports.to_pdf", side_effect=RenderUnavailable("chua co")):
+            self.assertEqual(self.post("/imports/render", word, filename="De.docx").status_code, 503)
+        with patch("apps.api.imports.to_pdf", side_effect=RenderFailed("hong")):
+            self.assertEqual(self.post("/imports/render", word, filename="De.docx").status_code, 422)
+        teacher = {"Authorization": "Bearer teacher"}
+        with patch("apps.api.imports.can_render", return_value=True):
+            status = self.client.get("/imports/render", params={"filename": "de.docx"}, headers=teacher)
+        self.assertEqual(status.json(), {"office": True, "available": True})
+        status = self.client.get("/imports/render", params={"filename": "de.png"}, headers=teacher)
+        self.assertEqual(status.json(), {"office": False, "available": False})

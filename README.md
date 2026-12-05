@@ -54,6 +54,44 @@ $env:DATABASE_URL = "sqlite:///migration-check.sqlite3"
 python -m alembic -c apps/api/alembic.ini upgrade head
 ```
 
+### Chạy đủ bộ trên máy: database, API, web và máy chấm
+
+1. Mở **Docker Desktop** và đợi chạy xong. Container `mathwithluong-db` (PostgreSQL, cổng 5433) tự khởi động theo Docker.
+2. API và máy chấm không tự đọc `apps/api/.env`. Mỗi cửa sổ PowerShell chạy Python cần nạp tệp này trước:
+
+```powershell
+Get-Content apps\api\.env | Where-Object { $_ -match '^\s*[^#\s][^=]*=' } | ForEach-Object { $k, $v = $_ -split '=', 2; Set-Item "env:$($k.Trim())" $v.Trim() }
+```
+
+3. Cửa sổ 1, API: nạp `.env`, chạy `python -m alembic -c apps/api/alembic.ini upgrade head` rồi `python -m uvicorn apps.api.main:app --reload`.
+4. Cửa sổ 2, máy chấm: nạp `.env` rồi chạy `python -m workers.grading.local`. Lệnh này đọc hàng đợi chấm trong PostgreSQL và chấm ngay, không cần Redis hay Celery. Thêm `--once` để chấm hết bài đang chờ rồi dừng. Trên máy chủ thật vẫn chạy `workers.grading.dispatch` cùng Celery worker.
+5. Cửa sổ 3, web: `cd apps/web` rồi `npm run dev`.
+
+Chấm bằng AI cần `GRADING_EXTERNAL_OCR=gemini`, `GEMINI_API_KEY` và `GEMINI_MODEL` (có thể thêm `GEMINI_FALLBACK_MODEL`). Gói Gemini miễn phí có thể dùng dữ liệu gửi lên để cải thiện sản phẩm của Google: chỉ thử bằng bài không có thông tin học sinh, và bật thanh toán cho khoá trước khi chấm bài thật.
+
+### Xem trước bộ đề và ví dụ chấm (RAG)
+
+- Trang **Tạo bộ đề** đặt tệp gốc cạnh bộ đề đã đọc. PDF và ảnh hiện nguyên bản. Word, PowerPoint, Excel, OpenDocument và RTF được máy chủ dựng thành PDF giống hệt bản gốc (giữ công thức MathType, bảng, hình) qua `POST /imports/render`; nút **Chữ rút ra** hiện phần chữ qua `POST /imports/preview`. HTML, LaTeX, CSV, JSON và TXT hiện nội dung chữ hoặc bảng.
+- Bộ dựng PDF chọn theo `DOCUMENT_RENDERER` = `auto` (mặc định: LibreOffice nếu có, sau đó Microsoft Office trên Windows), `libreoffice`, `office` hoặc `off`. Macro luôn bị tắt. Bản PDF được giữ trong `DOCUMENT_RENDER_CACHE` (mặc định thư mục tạm, tối đa 200 tệp) theo mã băm nội dung. Ảnh Docker API đã cài sẵn LibreOffice và phông chữ. Nếu máy chủ không có bộ dựng, khung xem tự chuyển sang phần chữ và báo cho giáo viên.
+- Khi tệp Word có công thức dạng ảnh (MathType, Equation 3.0) hoặc là `.doc` đời cũ, chữ rút ra bị thiếu công thức. Lúc đó, nếu đã bật AI (`IMPORT_AI=gemini`), máy chủ đọc đề và barem từ chính bản PDF đã dựng: AI chép lại từng trang, viết công thức bằng LaTeX và bảng theo hàng. Một đề 2 trang mất khoảng 1–2 phút. Không bật AI thì vẫn đọc phần chữ như trước.
+- Ở chế độ chữ, bấm một câu để cuộn tệp gốc tới câu đó; công thức LaTeX trong `$…$` được vẽ bằng KaTeX; sửa câu ngay trên tờ đề.
+- Học sinh nộp được mọi ảnh điện thoại: trình duyệt chuyển HEIC, WebP, ảnh trên 10 MiB hoặc trên 24 megapixel sang JPEG trước khi gửi. Máy chủ vẫn chỉ nhận JPEG, PNG và PDF.
+- Khi duyệt bài, giáo viên chọn **Đạt / Chưa đạt** cho từng mục barem (chọn sẵn theo AI). Mỗi lựa chọn được lưu vào bảng `grading_examples` (migration `0009_grading_examples`) cùng trích đoạn bài làm, không kèm thông tin học sinh.
+- Khi chấm bài sau, máy chấm lấy tối đa 3 ví dụ của chính giáo viên đó cho mỗi mục: trước hết cùng câu và tiêu chí chưa sửa, sau đó câu khác có tiêu chí gần nghĩa (embedding `gemini-embedding-001`, cosine ≥ 0,88 giữa các tiêu chí). AI chỉ dùng ví dụ để áp tiêu chí đúng mức chặt; điểm vẫn do `workers/grading/scoring.py` tính từ bằng chứng của chính bài. Lỗi truy xuất không làm dừng việc chấm. Đặt `GRADING_EXAMPLE_SEARCH=0` để tắt phần tìm theo nghĩa. Xoá bài nộp bằng `tools/privacy.py` cũng xoá các ví dụ lấy từ bài đó.
+
+### Học sinh, bảng xếp hạng và chuỗi làm bài
+
+Chạy migration đến `0010_student_profiles`. Bấm tên lớp trong **Lớp học** để mở trang chi tiết lớp.
+
+- **Tài khoản học sinh do giáo viên tạo**: bấm **Thêm học sinh**, dán danh sách họ tên (mỗi dòng một em, có thể dán từ Excel; muốn tự đặt tên đăng nhập thì ghi sau dấu `;`). API tạo tài khoản Supabase với vai trò `student` và email nội bộ `{tên đăng nhập}@STUDENT_EMAIL_DOMAIN` (mặc định `hocsinh.invalid`, là tên miền dành riêng nên không có thư nào được gửi đi). Mật khẩu 10 ký tự, không có ký tự dễ nhầm, chỉ hiện một lần: tải CSV hoặc in phiếu đăng nhập để phát cho học sinh. Cần `SUPABASE_SECRET_KEY` ở máy chủ API. Nếu đổi tên miền thì đặt cùng giá trị cho `NEXT_PUBLIC_STUDENT_EMAIL_DOMAIN` ở web.
+- **Đăng nhập**: học sinh gõ tên đăng nhập (ví dụ `an.nguyen`), giáo viên gõ email.
+- **Quản lý**: sửa họ tên (mọi học sinh trong lớp). Với tài khoản do giáo viên tạo, còn đặt lại mật khẩu, khoá hoặc mở khoá (Supabase `ban_duration`) và xoá tài khoản (chỉ khi em chưa có bài nộp và không còn ở lớp khác). Xoá khỏi lớp giữ nguyên bài đã nộp.
+- **Học sinh tự vào lớp** bằng mã thì nhập họ tên trong form tham gia. Học sinh tự đăng ký đổi được tên của mình (`PUT /me/profile`); tên do giáo viên đặt thì chỉ giáo viên sửa.
+- **Hạn nộp**: máy chủ từ chối tạo lượt nộp, tải tệp và nộp bài sau `due_at` khi bài không bật “Cho phép nộp muộn”. Trang nộp bài đếm ngược và tự khoá khi hết hạn.
+- **Bảng xếp hạng** (`GET /classes/{id}/standings`): mỗi bài lấy điểm cao nhất của học sinh. Điểm là bản duyệt mới nhất của giáo viên, nếu chưa duyệt thì là điểm máy chấm. Xếp hạng theo tổng điểm (bằng điểm thì đồng hạng). Cột từng bài hiện điểm, “Chờ chấm”, “Thiếu” (quá hạn chưa nộp) và dấu “trễ”. Giáo viên tải được CSV. Công tắc **Cho học sinh xem bảng xếp hạng** (`PATCH /classes/{id}`): tắt thì mỗi em chỉ thấy dòng của mình.
+- **Chuỗi (streak)**: số bài liên tiếp nộp đúng hạn, xét theo thứ tự hạn nộp. Quá hạn mà chưa nộp, hoặc nộp trễ, thì chuỗi về 0. Bài còn hạn mà chưa nộp thì chưa tính. Hiện cả chuỗi hiện tại và kỷ lục.
+- `tools/privacy.py erase-student` xoá luôn hồ sơ tên của học sinh.
+
 ### Đăng nhập và lớp học
 
 1. Cài thông tin của dự án Supabase vào môi trường chạy API theo [mẫu API](apps/api/.env.example). `DATABASE_URL` là chuỗi kết nối PostgreSQL dành cho máy chủ. Chạy `python -m alembic -c apps/api/alembic.ini upgrade head` với cùng kết nối trước khi khởi động API.

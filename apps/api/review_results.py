@@ -31,5 +31,6 @@ def automatic_result(run, db: Database) -> dict:
         "questions": [{
             "question_id": str(item["question_id"]), "position": item["position"],
             "score": str(item["score"]), "maximum": str(item["maximum"]),
+            "transcript": item["transcript"],
         } for item in items],
     }

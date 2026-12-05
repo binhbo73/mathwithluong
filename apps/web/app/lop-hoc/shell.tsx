@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { Icon, type IconName } from "../icons";
 import { DataProvider } from "./data";
 import { saveDownload } from "./request";
-import { useAuth, useSession } from "./session";
+import { displayLogin, useAuth, useSession } from "./session";
 import { Modal, useToast } from "./ui";
 
 type NavItem = { href: string; label: string; icon: IconName; teacherOnly?: boolean };
@@ -45,7 +45,7 @@ function LoginScreen() {
     const form = new FormData(event.currentTarget);
     setBusy(true);
     setError("");
-    login(String(form.get("email")), String(form.get("password")))
+    login(String(form.get("login")), String(form.get("password")))
       .catch((failure: Error) => setError(failure.message))
       .finally(() => setBusy(false));
   }
@@ -64,9 +64,10 @@ function LoginScreen() {
       </aside>
       <form className="auth-card form" method="post" onSubmit={submit}>
         <h1>Đăng nhập</h1>
-        <p className="muted">Dùng tài khoản giáo viên hoặc học sinh đã được cấp.</p>
+        <p className="muted">Học sinh dùng tên đăng nhập thầy/cô đã phát. Giáo viên dùng email.</p>
         {error && <p className="form-error" role="alert">{error}</p>}
-        <label>Email<input name="email" type="email" autoComplete="username" placeholder="ten@truong.edu.vn" required /></label>
+        <label>Tên đăng nhập hoặc email<input name="login" autoComplete="username" autoCapitalize="none" spellCheck={false}
+          placeholder="an.nguyen hoặc ten@truong.edu.vn" pattern="\s*[^\s]{3,}\s*" required /></label>
         <label>Mật khẩu<input name="password" type="password" autoComplete="current-password" placeholder="••••••••" required /></label>
         <button className="block large" disabled={busy} data-loading={busy || undefined}>
           {busy ? "Đang đăng nhập…" : "Đăng nhập"}
@@ -153,7 +154,7 @@ function UserMenu({ onExport }: { onExport: () => void }) {
     </div>}
     <button type="button" className="user-card" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)}>
       <span className="avatar">{initial}</span>
-      <span className="user-meta"><strong>{user.email}</strong><span>{user.role === "teacher" ? "Giáo viên" : "Học sinh"}</span></span>
+      <span className="user-meta"><strong>{displayLogin(user.email)}</strong><span>{user.role === "teacher" ? "Giáo viên" : "Học sinh"}</span></span>
       <Icon name="chevron-down" width={16} height={16} />
     </button>
   </div>;
@@ -197,6 +198,7 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
     }
   }
   if (pathname.endsWith("/tao")) crumbs.push({ href: pathname, label: "Tạo mới" });
+  if (pathname.endsWith("/chi-tiet")) crumbs.push({ href: pathname, label: "Chi tiết lớp" });
   return <header className="app-topbar">
     <button type="button" className="icon-button menu-button" aria-label="Mở menu" onClick={onMenu}><Icon name="menu" /></button>
     <nav className="breadcrumbs" aria-label="Vị trí">

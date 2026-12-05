@@ -18,5 +18,5 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { themeColor: "#d0182a" };
 
 export default function Layout({ children }: { children: ReactNode }) {
-  return <html lang="vi" className={font.variable}><body>{children}</body></html>;
+  return <html lang="vi" className={font.variable} data-scroll-behavior="smooth"><body suppressHydrationWarning>{children}</body></html>;
 }

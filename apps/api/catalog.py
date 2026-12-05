@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
-from sqlalchemy import insert, select
+from sqlalchemy import func, insert, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -39,6 +39,8 @@ class ClassInput(Input):
 
 class JoinInput(Input):
     code: JoinCode
+    # Họ tên học sinh nhập khi vào lớp, hiện trong danh sách lớp và bảng xếp hạng.
+    full_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)] | None = None
 
 
 class TopicInput(Input):
@@ -123,6 +125,8 @@ def join(data: JoinInput, actor: Actor, db: Database, class_id: UUID | None = No
     db.execute(make_insert(memberships).values(
         class_id=classroom["id"], user_id=actor.id
     ).on_conflict_do_nothing(index_elements=[memberships.c.class_id, memberships.c.user_id]))
+    from .classroom import remember_name
+    remember_name(actor, " ".join(data.full_name.split()) if data.full_name else None, db)
     return dict(classroom)
 
 
@@ -166,8 +170,19 @@ def create_topic(data: TopicInput, actor: Teacher, db: Database):
 
 @router.get("/question-sets")
 def list_question_sets(actor: Teacher, db: Database):
-    query = select(question_sets).where(question_sets.c.teacher_id == actor.id)
-    return [dict(row) for row in db.execute(query.order_by(question_sets.c.title, question_sets.c.id)).mappings()]
+    from .set_import import resume_stale
+
+    counts = select(questions.c.set_id, func.count().label("question_count")).group_by(questions.c.set_id).subquery()
+    query = select(
+        *[column for column in question_sets.c if column.name != "import_lease_until"],
+        func.coalesce(counts.c.question_count, 0).label("question_count"),
+    ).outerjoin(counts, counts.c.set_id == question_sets.c.id).where(
+        question_sets.c.teacher_id == actor.id, question_sets.c.status != "draft",
+    )
+    rows = [dict(row) for row in db.execute(query.order_by(question_sets.c.title, question_sets.c.id)).mappings()]
+    if any(row["status"] == "processing" or row["notes_status"] == "pending" for row in rows):
+        resume_stale(db)
+    return rows
 
 
 @router.get("/question-sets/{set_id}")

@@ -1,5 +1,5 @@
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -12,6 +12,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 class User:
     id: UUID
     role: Literal["teacher", "student"]
+    email: str | None = field(default=None, compare=False)
+    name: str | None = field(default=None, compare=False)
 
 
 bearer = HTTPBearer(auto_error=False)
@@ -53,7 +55,10 @@ def current_user(
             raise HTTPException(403, "Tài khoản chưa được cấp quyền")
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise HTTPException(503, "Phản hồi xác thực không hợp lệ") from error
-    return User(user_id, role)
+    metadata = data.get("user_metadata") if isinstance(data.get("user_metadata"), dict) else {}
+    name = metadata.get("full_name") or metadata.get("name")
+    email = data.get("email") if isinstance(data.get("email"), str) else None
+    return User(user_id, role, email, name.strip()[:120] if isinstance(name, str) and name.strip() else None)
 
 
 Actor = Annotated[User, Depends(current_user)]

@@ -17,6 +17,7 @@ from apps.api.submission_schema import grading_jobs, submission_files, submissio
 from apps.api.submission_storage import storage
 
 from .dispatch import QUEUE_NAME, TASK_NAME
+from .examples import retrieve
 from .pipeline import Evaluation, extract
 from .preprocess import PREPROCESS_VERSION, InvalidDocument, prepare
 from .providers import PROMPT_VERSION, ProviderError
@@ -25,6 +26,11 @@ from .scoring import SCORING_VERSION
 
 LEASE = timedelta(minutes=10)
 MAX_ATTEMPTS = 3
+# Dịch vụ AI bận/hết lượt tạm thời: tự chấm lại nhiều lần (giãn dần tới 10 phút, tổng khoảng 1 giờ) thay vì
+# chuyển ngay cho giáo viên chấm tay.
+BUSY_ATTEMPTS = 10
+BUSY_CODES = {"ocr_unavailable"}
+MAX_BACKOFF_SECONDS = 600
 MAX_SEALED_BYTES = 40 * 1024 * 1024
 logger = logging.getLogger(__name__)
 
@@ -75,7 +81,7 @@ def claim(engine: Engine, submission_id: UUID) -> Work | None:
                 due = db.scalar(select(grading_jobs.c.next_attempt_at).where(grading_jobs.c.submission_id == submission_id))
                 if due is not None and utc(due) > clock:
                     return None
-            if run["attempts"] >= MAX_ATTEMPTS:
+            if run["attempts"] >= (BUSY_ATTEMPTS if run["status"] == "retry" else MAX_ATTEMPTS):
                 db.execute(update(grading_runs).where(grading_runs.c.id == run["id"]).values(
                     status="review", lease_token=None, lease_until=None, finished_at=clock,
                     review_reasons=["worker_interrupted"],
@@ -133,6 +139,7 @@ def complete(
             db.execute(insert(question_grades), [{
                 "grading_run_id": work.run_id, "question_id": UUID(question_id), "position": position,
                 "score": score, "maximum": Decimal(maxima[question_id]), "recognition": evaluation.recognition.get(question_id),
+                "transcript": evaluation.transcripts.get(question_id),
             } for position, (question_id, score) in enumerate(result.question_scores, 1)])
             if evaluation.items:
                 db.execute(insert(grade_evidence), [{
@@ -142,7 +149,8 @@ def complete(
         db.execute(update(submissions).where(submissions.c.id == work.submission_id).values(status=submission_status))
         if retry:
             db.execute(update(grading_jobs).where(grading_jobs.c.submission_id == work.submission_id).values(
-                dispatched_at=None, next_attempt_at=clock + timedelta(seconds=30 * work.attempts),
+                dispatched_at=None,
+                next_attempt_at=clock + timedelta(seconds=min(30 * work.attempts, MAX_BACKOFF_SECONDS)),
             ))
 
 
@@ -169,10 +177,17 @@ def process(engine: Engine, submission_id: UUID) -> None:
             work.files, lambda key: bucket.read(key, MAX_SEALED_BYTES, exact=False), crop,
         )
         work.audit["input_hash"] = digest
-        evaluation, ocr_warnings = extract(snapshot, pages, work.audit)
+        try:
+            examples = retrieve(engine, work.submission_id, snapshot)
+        except Exception as error:
+            # Ví dụ chấm chỉ giúp AI chấm sát hơn; thiếu thì vẫn chấm theo barem như bình thường.
+            logger.warning("Example retrieval for run %s skipped: %s", work.run_id, type(error).__name__)
+            examples = {}
+        evaluation, ocr_warnings = extract(snapshot, pages, work.audit, examples)
         reasons = list(dict.fromkeys([*page_warnings, *ocr_warnings, *evaluation.result.review_reasons]))
     except ProviderError as error:
-        complete(engine, work, None, [error.code], retry=error.retryable and work.attempts < MAX_ATTEMPTS)
+        limit = BUSY_ATTEMPTS if error.code in BUSY_CODES else MAX_ATTEMPTS
+        complete(engine, work, None, [error.code], retry=error.retryable and work.attempts < limit)
     except InvalidDocument as error:
         complete(engine, work, None, [str(error)])
     except HTTPException:

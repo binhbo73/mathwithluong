@@ -2,7 +2,10 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException
+import os
+from collections import Counter
+
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import insert, select, update
 
@@ -14,8 +17,9 @@ from .assignment_schema import (
     Snapshot, SnapshotQuestion, assignments, versions,
 )
 from .auth import Actor, Teacher, User
-from .catalog_schema import classes, memberships, question_sets, questions
+from .catalog_schema import classes, memberships, question_set_sources, question_sets, questions
 from .database import Database
+from .document_render import RenderFailed, RenderUnavailable, office_kind, to_pdf
 
 
 router = APIRouter(prefix="/assignments", tags=["assignments"])
@@ -83,6 +87,63 @@ def student_view(row):
     return {"id": row["assignment_id"], "class_id": row["class_id"], "version_no": row["version_no"], **visible}
 
 
+# Tệp đề gốc hiển thị được ngay trong trình duyệt (tệp Word/Excel… được đổi sang PDF).
+VIEWABLE = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+            ".webp": "image/webp"}
+
+
+def source_of(question_ids, db: Database) -> dict | None:
+    """Tệp đề gốc (chỉ tệp đề, không bao giờ là barem) của bộ đề chứa phần lớn các câu trong bài."""
+    sets = Counter(db.scalars(select(questions.c.set_id).where(questions.c.id.in_([UUID(str(item)) for item in question_ids]))))
+    for set_id, _ in sets.most_common():
+        found = db.execute(select(question_set_sources.c.filename, question_set_sources.c.content).where(
+            question_set_sources.c.set_id == set_id, question_set_sources.c.kind == "questions",
+        )).mappings().one_or_none()
+        if found is not None:
+            extension = os.path.splitext(found["filename"].lower())[1]
+            if extension in VIEWABLE or office_kind(found["filename"]) is not None:
+                return dict(found)
+    return None
+
+
+def has_source(question_ids, db: Database) -> bool:
+    sets = select(questions.c.set_id).where(questions.c.id.in_([UUID(str(item)) for item in question_ids]))
+    names = db.scalars(select(question_set_sources.c.filename).where(
+        question_set_sources.c.set_id.in_(sets), question_set_sources.c.kind == "questions"))
+    return any(os.path.splitext(name.lower())[1] in VIEWABLE or office_kind(name) is not None for name in names)
+
+
+def with_source(visible: dict, db: Database) -> dict:
+    visible["has_source"] = has_source([item["question_id"] for item in visible["questions"]], db)
+    return visible
+
+
+@router.get("/{assignment_id}/source")
+def assignment_source(assignment_id: UUID, actor: Actor, db: Database):
+    """Tệp đề gốc giáo viên đã tải lên, để học sinh xem đúng như bản in (công thức, hình vẽ, bảng).
+
+    Hàm thường (không async): FastAPI chạy ở luồng phụ, việc đổi PDF không chặn các yêu cầu khác.
+    """
+    visible = get_assignment(assignment_id, actor, db)
+    question_ids = [item["question_id"] for item in (visible.get("draft") or visible)["questions"]]
+    found = source_of(question_ids, db)
+    if found is None:
+        raise HTTPException(404, "Bài này không có tệp đề gốc để xem")
+    extension = os.path.splitext(found["filename"].lower())[1]
+    content, media = found["content"], VIEWABLE.get(extension)
+    if media is None:
+        try:
+            content, media = to_pdf(content, found["filename"]), "application/pdf"
+        except RenderUnavailable as error:
+            raise HTTPException(503, "Máy chủ chưa hiển thị được tệp Word. Em xem đề ở phần bên dưới nhé.") from error
+        except RenderFailed as error:
+            raise HTTPException(422, str(error)) from error
+    return Response(content, media_type=media, headers={
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": "inline",
+    })
+
+
 @router.post("", status_code=201)
 def create_assignment(data: NewAssignment, actor: Teacher, db: Database):
     classroom = db.scalar(select(classes.c.id).where(
@@ -105,7 +166,8 @@ def list_assignments(actor: Actor, db: Database):
     query = active_version_query().join(memberships, memberships.c.class_id == assignments.c.class_id).where(
         memberships.c.user_id == actor.id
     )
-    return [visible for row in db.execute(query).mappings() if (visible := student_view(row)) is not None]
+    return [with_source(visible, db) for row in db.execute(query).mappings()
+            if (visible := student_view(row)) is not None]
 
 
 @router.get("/{assignment_id}")
@@ -120,7 +182,7 @@ def get_assignment(assignment_id: UUID, actor: Actor, db: Database):
         )
         row = db.execute(query).mappings().one_or_none()
         if row is not None and (visible := student_view(row)) is not None:
-            return visible
+            return with_source(visible, db)
     raise HTTPException(404, "Không tìm thấy bài giao")
 
 
@@ -185,6 +247,9 @@ def publish_assignment(assignment_id: UUID, data: RevisionRequest, actor: Teache
         snapshot=snapshot.model_dump(mode="json"), published_at=datetime.now(timezone.utc),
     ).returning(versions)).mappings().one()
     db.execute(update(assignments).where(assignments.c.id == assignment_id).values(published_version=version_no))
+    # Công thức và kiến thức liên quan cho học sinh ôn sau khi nộp: soạn ngay khi giao bài nếu bộ đề chưa có.
+    from .set_import import ensure_notes
+    ensure_notes([question.question_id for question in snapshot.questions], db)
     return dict(published)
 
 

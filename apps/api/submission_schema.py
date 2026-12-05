@@ -14,6 +14,8 @@ submissions = sa.Table(
     sa.Column("attempt_no", sa.SmallInteger, nullable=False),
     sa.Column("submitted_at", sa.DateTime(timezone=True)),
     sa.Column("status", sa.String(24), nullable=False),
+    # Giáo viên trả bài để học sinh nộp lại (ảnh không đọc được): lời nhắn hiển thị cho học sinh.
+    sa.Column("return_reason", sa.Text),
     sa.UniqueConstraint("assignment_id", "student_id", "request_id", name="uq_submission_request"),
     sa.UniqueConstraint("assignment_id", "student_id", "attempt_no", name="uq_submission_attempt"),
 )

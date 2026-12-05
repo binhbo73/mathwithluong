@@ -36,6 +36,15 @@ class AIUnavailable(Exception):
     pass
 
 
+# Dòng chân trang / tên trang web / "--- HẾT ---" của tệp gốc: không phải tên đề, không phải nội dung câu.
+NOISE_LINE = re.compile(
+    r"^\s*(?:trang\s*\d+(?:\s*/\s*\d+)?|(?:www\.)?[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|vn|edu)(?:\.vn)?/?"
+    r"|-*\s*-\s*hết\s*-\s*-*"
+    # Tiêu đề mục của đề ("Phần 2 (1 điểm). Câu hỏi đúng sai.", "II. TỰ LUẬN (7,0 điểm).") và chỗ trống "Đáp án: ……".
+    r"|phần\s*\d+\s*\([^)]*điểm\).*|[IVX]{1,4}\.\s*(?:trắc nghiệm|tự luận)\b.*|đáp án\s*:\s*[.…_\s]{3,})\s*$",
+    re.IGNORECASE)
+
+
 def ai_model() -> str | None:
     if os.getenv("IMPORT_AI") != "gemini" or not os.getenv("GEMINI_API_KEY"):
         return None
@@ -109,8 +118,11 @@ def segment(document: Document, kind: str, topics: list[dict]) -> dict:
         result["answers"] = blocks_of(lines[split_at + 1:])[1]
         lines = lines[:split_at]
     intro, blocks = blocks_of(lines)
+    if kind == "rubric":
+        # Phần trước "Câu 1" của barem thường là bảng đáp án trắc nghiệm: giữ lại làm barem chung.
+        result["intro"] = "\n".join(line for line in intro if line)[:30000]
     if kind == "questions":
-        intro = [line for line in intro if line]
+        intro = [line for line in intro if line and not NOISE_LINE.match(line)]
         if intro and len(intro[0]) <= 160:
             result["title"] = intro[0]
             intro = intro[1:]
@@ -286,7 +298,7 @@ def call_gemini(model: str, parts: list[dict], topics: list[dict], shared_rubric
                     "responseMimeType": "application/json", "responseJsonSchema": SCHEMA,
                 },
             },
-            timeout=httpx.Timeout(170, connect=10),
+            timeout=httpx.Timeout(90, connect=10),
         )
     except httpx.RequestError as error:
         raise AIBusy(10) from error

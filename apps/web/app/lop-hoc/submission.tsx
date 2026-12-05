@@ -1,27 +1,54 @@
 "use client";
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { request, saveDownload } from "./request";
+import type { Quality } from "./image-quality";
+import { UploadProblem, prepareUpload, rotateUpload, type Prepared } from "./prepare-upload";
+import { request } from "./request";
+import { MathText } from "./math-text";
+import { QuestionResultCard, type QuestionResult } from "./result-detail";
 import { ResourceList, type Resource } from "./resources";
+
+/** Giờ hiện tại, cập nhật mỗi 30 giây (mỗi giây khi còn dưới 2 phút) để khoá nộp đúng lúc hết hạn. */
+function useClock(due: number) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const left = due - now;
+    if (left < -60_000) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), left > 120_000 ? Math.min(30_000, left - 110_000) : 1000);
+    return () => window.clearTimeout(timer);
+  }, [due, now]);
+  return now;
+}
+
+function remaining(ms: number) {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  const days = Math.floor(minutes / 1440), hours = Math.floor((minutes % 1440) / 60), rest = minutes % 60;
+  if (days) return `${days} ngày ${hours} giờ`;
+  if (hours) return `${hours} giờ ${rest} phút`;
+  return minutes ? `${rest} phút` : `${Math.max(0, Math.ceil(ms / 1000))} giây`;
+}
 
 type Attempt = {
   id: string; attempt_no: number; version_no: number; status: string;
   queue_status?: "pending" | "dispatched"; submitted_at: string | null;
   files: { id: string; page_count: number }[];
+  return_reason?: string | null;
 };
 type Upload = { id: string; upload_url: string; mime: string };
 type Score = {
   total: string; passed: boolean; status: "graded" | "approved";
-  questions: { question_id: string; position: number; score: string; maximum: string }[];
+  questions: QuestionResult[]; reveal?: boolean; feedback?: string | null;
 };
-type Selected = { id: string; file: File; uploadId?: string };
+/** accepted: học sinh đã xác nhận vẫn gửi ảnh bị đánh giá "không đạt". */
+type Selected = { id: string; file: File; quality: Quality | null; accepted?: boolean; uploadId?: string };
 type Props = {
   token: string; assignmentId: string; maxAttempts: number; allowLate: boolean; dueAt: string;
 };
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 40 * 1024 * 1024;
-const FORMATS = ["image/jpeg", "image/png", "application/pdf"];
+// Ảnh nào cũng nhận: prepareUpload chuyển HEIC/WebP/ảnh quá lớn sang JPEG trước khi gửi.
+const ACCEPT = "image/*,application/pdf,.heic,.heif";
 
 function attemptStatus(attempt: Attempt) {
   switch (attempt.status) {
@@ -30,9 +57,56 @@ function attemptStatus(attempt: Attempt) {
     case "review": return "Đang chờ giáo viên duyệt";
     case "graded": return "Có điểm tạm tính";
     case "approved": return "Đã duyệt điểm";
+    case "returned": return "Thầy cô yêu cầu nộp lại (không tính lượt)";
+    case "withdrawn": return "Em đã rút để sửa bài (không tính lượt)";
     default: return attempt.queue_status === "dispatched"
       ? "Đã nộp, đã chuyển hàng đợi chấm" : "Đã nộp, đang chờ chuyển chấm";
   }
+}
+
+/** Ảnh các trang bài em đã nộp (máy chủ đã chuẩn hoá), xem ngay trên trang và tải về được. */
+function SubmittedPages({ token, attempt, pages }: { token: string; attempt: Attempt; pages: number }) {
+  const [open, setOpen] = useState(false);
+  const [urls, setUrls] = useState<(string | null)[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    const made: string[] = [];
+    Promise.all(Array.from({ length: pages }, (_, index) =>
+      fetch(`/api/backend/submissions/${attempt.id}/pages/${index + 1}`, {
+        headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
+      }).then(async (response) => {
+        if (!response.ok) return null;
+        const url = URL.createObjectURL(await response.blob());
+        made.push(url);
+        return url;
+      }).catch(() => null),
+    )).then((found) => { if (!cancelled) setUrls(found); });
+    return () => { cancelled = true; made.forEach((url) => URL.revokeObjectURL(url)); };
+  }, [open, attempt.id, pages, token]);
+  return <details className="submitted-pages" onToggle={(event) => setOpen((event.target as HTMLDetailsElement).open)}>
+    <summary>Xem lại bài đã nộp ({pages} trang)</summary>
+    {open && !urls.length && <p className="muted"><span className="spinner dark small" /> Đang tải ảnh bài làm…</p>}
+    <div className="submitted-grid">{urls.map((url, index) => <figure key={index}>
+      {url ? <a href={url} target="_blank" rel="noreferrer">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={url} alt={`Trang ${index + 1} bài đã nộp`} />
+      </a> : <p className="muted">Không tải được trang {index + 1}</p>}
+      <figcaption>Trang {index + 1}{url && <> · <a href={url} download={`bai-nop-${attempt.attempt_no}-trang-${index + 1}.jpg`}>Tải về</a></>}</figcaption>
+    </figure>)}</div>
+  </details>;
+}
+
+/** Bài em đang ở bước nào: Đã nộp → AI chấm → Thầy cô duyệt → Có điểm. */
+const STEPS = ["Đã nộp", "AI đang chấm", "Chờ thầy cô duyệt", "Đã có điểm chính thức"];
+function StatusSteps({ status }: { status: string }) {
+  const current = status === "approved" ? 3 : status === "review" || status === "graded" ? 2
+    : status === "grading" ? 1 : status === "queued" ? 1 : -1;
+  if (current < 0) return null;
+  return <ol className="status-steps" aria-label="Tiến trình chấm bài">{STEPS.map((label, index) =>
+    <li key={label} data-state={index < current ? "done" : index === current ? "current" : "todo"}>
+      <span aria-hidden="true">{index < current || status === "approved" ? "✓" : index + 1}</span>{label}
+    </li>)}</ol>;
 }
 
 function FilePreview({ file }: { file: File }) {
@@ -49,18 +123,53 @@ function FilePreview({ file }: { file: File }) {
   return <img src={url} alt={`Xem trước ${file.name}`} className="submission-thumbnail" />;
 }
 
+const verdictLabel = { good: "Ảnh rõ", warn: "Nên chụp lại", bad: "Ảnh chưa đạt" } as const;
+
+function QualityNote({ quality }: { quality: Quality | null }) {
+  if (!quality) return null;
+  return <div className="quality-note" data-verdict={quality.verdict}>
+    <strong>{verdictLabel[quality.verdict]}</strong>
+    {quality.issues.length > 0 && <ul>{quality.issues.map((issue) => <li key={issue.code}>{issue.message}</li>)}</ul>}
+  </div>;
+}
+
 export function Submission({ token, assignmentId, maxAttempts, allowLate, dueAt }: Props) {
   const [attempts, setAttempts] = useState<Attempt[]>([]);
   const [files, setFiles] = useState<Selected[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
   const [scores, setScores] = useState<Record<string, Score>>({});
   const [recommendations, setRecommendations] = useState<Record<string, Resource[]>>({});
   const requestId = useRef<string>(null);
+  const retakeInput = useRef<HTMLInputElement>(null);
+  const retakeTarget = useRef<string>(null);
   const activeSubmissionId = useRef<string>(null);
   const path = `/submissions?assignment_id=${assignmentId}`;
+
+  // Tự cập nhật trạng thái: 10 giây khi AI đang chấm, 30 giây khi chờ thầy cô duyệt.
+  const pending = attempts.some((attempt) => attempt.status === "queued" || attempt.status === "grading");
+  const awaiting = attempts.some((attempt) => attempt.status === "review" || attempt.status === "graded");
+  useEffect(() => {
+    if (!pending && !awaiting) return;
+    const timer = window.setInterval(() => {
+      request<Attempt[]>(token, path).then(setAttempts).catch(() => undefined);
+    }, pending ? 10_000 : 30_000);
+    return () => window.clearInterval(timer);
+  }, [pending, awaiting, path, token]);
+
+  // Có điểm (AI chấm hoặc thầy cô vừa duyệt): tự hiện kết quả, barem và công thức liên quan.
+  useEffect(() => {
+    for (const attempt of attempts) {
+      if ((attempt.status === "graded" || attempt.status === "approved") && scores[attempt.id]?.status !== attempt.status) {
+        void viewResult(attempt.id);
+      }
+    }
+    // viewResult chỉ đọc token; chạy lại khi danh sách lượt nộp đổi trạng thái.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attempts]);
 
   useEffect(() => {
     let active = true;
@@ -71,21 +180,62 @@ export function Submission({ token, assignmentId, maxAttempts, allowLate, dueAt 
     return () => { active = false; };
   }, [path, token]);
 
-  function choose(event: ChangeEvent<HTMLInputElement>) {
-    const chosen = Array.from(event.target.files ?? []);
+  async function choose(event: ChangeEvent<HTMLInputElement>) {
+    const picked = Array.from(event.target.files ?? []);
     event.target.value = "";
-    if (!chosen.length) return;
+    if (!picked.length) return;
     setError("");
-    if (chosen.some((file) => !FORMATS.includes(file.type) || file.size === 0 || file.size > MAX_FILE_BYTES)) {
-      setError("Chỉ nhận ảnh JPEG, PNG và PDF, kích thước tối đa 10 MiB mỗi tệp.");
+    setPreparing(true);
+    let chosen: Prepared[];
+    try {
+      chosen = [];
+      for (const file of picked) chosen.push(await prepareUpload(file));
+    } catch (failure) {
+      setError(failure instanceof UploadProblem ? failure.message : "Không xử lý được tệp đã chọn.");
+      return;
+    } finally {
+      setPreparing(false);
+    }
+    if (chosen.some((item) => item.file.size > MAX_FILE_BYTES)) {
+      setError("Mỗi tệp tối đa 10 MiB.");
       return;
     }
-    const selection = [...files, ...chosen.map((file) => ({ file, id: crypto.randomUUID() }))];
+    const target = retakeTarget.current;
+    retakeTarget.current = null;
+    // Chụp lại: thay đúng trang đang chọn, giữ nguyên vị trí trong bài.
+    const selection = target && chosen.length === 1
+      ? files.map((item) => item.id === target ? { ...chosen[0], id: crypto.randomUUID() } : item)
+      : [...files, ...chosen.map((item) => ({ ...item, id: crypto.randomUUID() }))];
     if (selection.length > 10 || selection.reduce((total, item) => total + item.file.size, 0) > MAX_TOTAL_BYTES) {
       setError("Một bài được chọn tối đa 10 tệp và 40 MiB.");
       return;
     }
     setFiles(selection);
+  }
+
+  function retake(id: string) {
+    retakeTarget.current = id;
+    retakeInput.current?.click();
+  }
+
+  async function rotate(item: Selected) {
+    setError("");
+    setPreparing(true);
+    try {
+      const rotated = await rotateUpload(item.file, 1);
+      setFiles((current) => current.map((selected) => selected.id === item.id
+        ? { ...rotated, id: crypto.randomUUID(), accepted: selected.accepted } : selected));
+    } catch (failure) {
+      setError(failure instanceof UploadProblem ? failure.message : "Không xoay được ảnh.");
+    } finally {
+      setPreparing(false);
+    }
+  }
+
+  function move(index: number, offset: number) {
+    const ordered = [...files];
+    [ordered[index], ordered[index + offset]] = [ordered[index + offset], ordered[index]];
+    setFiles(ordered);
   }
 
   function updateAttempt(attempt: Attempt) {
@@ -112,7 +262,7 @@ export function Submission({ token, assignmentId, maxAttempts, allowLate, dueAt 
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || files.length === 0) return;
+    if (busy || files.length === 0 || blocked) return;
     setBusy(true);
     setError("");
     setProgress("Đang chuẩn bị lượt nộp…");
@@ -162,8 +312,28 @@ export function Submission({ token, assignmentId, maxAttempts, allowLate, dueAt 
     }
   }
 
-  const usedAttempts = attempts.filter((attempt) => attempt.status !== "draft").length;
-  const expired = !allowLate && Date.now() > new Date(dueAt).getTime();
+  // Lượt bị giáo viên trả lại và lượt em tự rút để sửa không tính vào số lượt.
+  const usedAttempts = attempts.filter((attempt) => !["draft", "returned", "withdrawn"].includes(attempt.status)).length;
+
+  async function withdraw(attempt: Attempt) {
+    if (!window.confirm(`Sửa lại bài nộp lượt ${attempt.attempt_no}? Bài này sẽ được rút về (không tính lượt) `
+      + "và em chụp, gửi lại bài mới trước hạn nộp.")) return;
+    setError("");
+    setBusy(true);
+    try {
+      updateAttempt(await request<Attempt>(token, `/submissions/${attempt.id}/withdraw`, {}));
+      setFiles([]);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Chưa sửa được bài nộp.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  const blocked = files.some((item) => item.quality?.verdict === "bad" && !item.accepted);
+  const due = new Date(dueAt).getTime();
+  const clock = useClock(due);
+  const overdue = clock > due;
+  const expired = !allowLate && overdue;
 
   async function viewResult(id: string) {
     setError("");
@@ -179,19 +349,6 @@ export function Submission({ token, assignmentId, maxAttempts, allowLate, dueAt 
     }
   }
 
-  async function downloadPage(attempt: Attempt, page: number) {
-    setError("");
-    try {
-      const response = await fetch(`/api/backend/submissions/${attempt.id}/pages/${page}`, {
-        headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
-      });
-      if (!response.ok) throw new Error("Không tải được trang bài.");
-      saveDownload(await response.blob(), `bai-nop-${attempt.attempt_no}-trang-${page}.jpg`);
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Không tải được trang bài.");
-    }
-  }
-
   return <div className="submission-form">
     <h3>Nộp bài</h3>
     {loading && <p role="status">Đang tải lượt nộp…</p>}
@@ -199,25 +356,34 @@ export function Submission({ token, assignmentId, maxAttempts, allowLate, dueAt 
     {progress && <p role="status">{progress}</p>}
     {attempts.length > 0 && <ul>{attempts.map((attempt) => <li key={attempt.id}>
       Lượt {attempt.attempt_no} · Barem {attempt.version_no} · {attemptStatus(attempt)}
+      <StatusSteps status={attempt.status} />
+      {attempt.status === "returned" && attempt.return_reason && <p className="return-note">Lời nhắn: {attempt.return_reason}</p>}
       {attempt.files.length > 0 && <> · {attempt.files.length} tệp, {attempt.files.reduce((sum, file) => sum + file.page_count, 0)} trang</>}
-      {attempt.files.length > 0 && <details>
-        <summary>Tải trang bài đã nộp</summary>
-        <ul>{Array.from({ length: attempt.files.reduce((total, file) => total + file.page_count, 0) }, (_, index) =>
-          <li key={index}>
-            <button type="button" className="secondary" onClick={() => void downloadPage(attempt, index + 1)}>
-              Tải trang {index + 1}
-            </button>
-          </li>,
-        )}</ul>
-      </details>}
-      {(attempt.status === "graded" || attempt.status === "approved") && !scores[attempt.id] && <div>
-        <button type="button" className="secondary" onClick={() => void viewResult(attempt.id)}>Xem điểm lượt {attempt.attempt_no}</button>
+      {attempt.files.length > 0 && <SubmittedPages token={token} attempt={attempt}
+        pages={attempt.files.reduce((total, file) => total + file.page_count, 0)} />}
+      {["queued", "grading", "review"].includes(attempt.status) && !expired && <div className="attempt-actions">
+        <button type="button" className="secondary" disabled={busy} onClick={() => void withdraw(attempt)}>
+          Sửa bài nộp (gửi lại bài mới)</button>
+        <span className="muted">Được sửa khi bài chưa có điểm và còn hạn nộp.</span>
       </div>}
-      {scores[attempt.id] && <div>
-        <p>{scores[attempt.id].status === "approved" ? "Điểm đã duyệt" : "Điểm tạm tính"} {scores[attempt.id].total} · {scores[attempt.id].passed ? "Đạt" : "Chưa đạt"}</p>
-        <ol>{scores[attempt.id].questions.map((question) => <li key={question.question_id}>
-          Câu {question.position} · {question.score}/{question.maximum}
-        </li>)}</ol>
+      {(attempt.status === "graded" || attempt.status === "approved") && !scores[attempt.id] && <p className="muted">
+        <span className="spinner dark small" /> Đang tải kết quả…</p>}
+      {scores[attempt.id] && <div className="result-panel">
+        <p className="result-total" data-passed={scores[attempt.id].passed || undefined}>
+          <span>{scores[attempt.id].status === "approved" ? "Điểm đã duyệt" : "Điểm tạm tính (chờ thầy cô duyệt)"}</span>
+          <strong>{scores[attempt.id].total}</strong>
+          <span>{scores[attempt.id].passed ? "Đạt" : "Chưa đạt"}</span>
+        </p>
+        {scores[attempt.id].feedback && <div className="result-feedback">
+          <b>Lời nhắn của thầy cô</b>
+          <p><MathText text={scores[attempt.id].feedback ?? ""} /></p>
+        </div>}
+        {!scores[attempt.id].reveal && <p className="muted">Barem chi tiết và đáp án sẽ hiện khi thầy cô duyệt bài (hoặc khi
+          em hết lượt nộp, hết hạn nộp). Bây giờ em xem được bước nào đạt, bước nào chưa, và ôn lại công thức liên quan.</p>}
+        {scores[attempt.id].reveal && <p className="muted">Dưới đây là barem từng bước, đáp án và công thức liên quan để em
+          xem lại chỗ sai.</p>}
+        <ol className="result-list">{scores[attempt.id].questions.map((question) =>
+          <QuestionResultCard key={question.question_id} question={question} reveal={Boolean(scores[attempt.id].reveal)} />)}</ol>
         {recommendations[attempt.id]?.length > 0 && <>
           <p>Tài liệu học lại</p>
           <ResourceList token={token} items={recommendations[attempt.id]} />
@@ -225,26 +391,51 @@ export function Submission({ token, assignmentId, maxAttempts, allowLate, dueAt 
       </div>}
     </li>)}</ul>}
     <button type="button" className="secondary" disabled={loading || busy} onClick={() => void refresh()}>Cập nhật trạng thái nộp</button>
-    {!loading && (expired ? <p>Đã hết hạn nộp.</p> : usedAttempts >= maxAttempts ? <p>Đã dùng hết lượt nộp.</p> :
+    {!loading && <p className="deadline-line" data-state={expired ? "closed" : overdue ? "late" : due - clock < 3600_000 ? "soon" : "open"} role="status">
+      {expired ? `Đã hết hạn lúc ${new Date(dueAt).toLocaleString("vi-VN")}. Bài nộp sau hạn không được nhận.`
+        : overdue ? "Đã quá hạn. Thầy/cô vẫn nhận bài nhưng bài sẽ ghi là nộp trễ và mất chuỗi đúng hạn."
+        : `Còn ${remaining(due - clock)} để nộp (hạn ${new Date(dueAt).toLocaleString("vi-VN")}). Nộp đúng hạn để giữ chuỗi.`}
+    </p>}
+    {!loading && (expired ? null : usedAttempts >= maxAttempts ? <p>Đã dùng hết lượt nộp.</p> :
       <form onSubmit={(event) => void submit(event)}>
-        <fieldset disabled={busy}>
+        <fieldset disabled={busy || preparing}>
           <legend>Ảnh hoặc PDF bài làm</legend>
-          <label>Chụp ảnh bài làm<input type="file" accept="image/jpeg,image/png" capture="environment" onChange={choose} /></label>
-          <label>Chọn ảnh hoặc PDF<input type="file" accept={FORMATS.join(",")} multiple onChange={choose} /></label>
-          {files.length > 0 && <ol>{files.map((item, index) => <li key={item.id} className="submission-file">
-            <div>{item.file.name}{item.uploadId && " · Đã tải lên"}</div>
+          <details className="capture-tips" open={files.length === 0}>
+            <summary>Mẹo chụp bài để máy đọc đúng</summary>
+            <ul>
+              <li>Đặt bài trên mặt bàn tối màu, chụp thẳng từ trên xuống, tờ giấy nằm trọn trong khung.</li>
+              <li>Chụp ở chỗ sáng, tắt đèn flash, không để bóng tay hoặc điện thoại che chữ.</li>
+              <li>Chạm vào chữ trên màn hình để lấy nét, giữ máy yên rồi mới bấm chụp.</li>
+              <li>Mỗi trang một ảnh, chụp theo đúng thứ tự trang. Viết bằng bút mực đậm, ghi rõ “Câu 1”, “Câu 2”…</li>
+            </ul>
+          </details>
+          <label>Chụp ảnh bài làm<input type="file" accept="image/*" capture="environment" onChange={(event) => void choose(event)} /></label>
+          <label>Chọn ảnh hoặc PDF<input type="file" accept={ACCEPT} multiple onChange={(event) => void choose(event)} /></label>
+          <input ref={retakeInput} type="file" accept="image/*" capture="environment" hidden aria-hidden="true" tabIndex={-1}
+            onChange={(event) => void choose(event)} />
+          {preparing && <p role="status">Đang chuẩn bị và kiểm tra ảnh…</p>}
+          {files.length > 0 && <ol>{files.map((item, index) => <li key={item.id} className="submission-file" data-verdict={item.quality?.verdict}>
+            <div>Trang {index + 1} · {item.file.name}{item.uploadId && " · Đã tải lên"}</div>
             <FilePreview file={item.file} />
-            <div>
-              {index > 0 && <button type="button" className="secondary" onClick={() => {
-                const ordered = [...files];
-                [ordered[index - 1], ordered[index]] = [ordered[index], ordered[index - 1]];
-                setFiles(ordered);
-              }}>Đưa tệp {index + 1} lên</button>}
-              <button type="button" className="secondary" onClick={() => setFiles(files.filter((file) => file.id !== item.id))}>Bỏ tệp {index + 1}</button>
+            <QualityNote quality={item.quality} />
+            {item.quality?.verdict === "bad" && <label className="check-label">
+              <input type="checkbox" checked={Boolean(item.accepted)} onChange={(event) => setFiles((current) =>
+                current.map((selected) => selected.id === item.id ? { ...selected, accepted: event.target.checked } : selected))} />
+              Em đã xem lại, chữ trên ảnh vẫn đọc được, vẫn gửi ảnh này
+            </label>}
+            <div className="submission-file-actions">
+              {item.file.type !== "application/pdf" && !item.uploadId && <>
+                <button type="button" className="secondary" onClick={() => retake(item.id)}>Chụp lại trang {index + 1}</button>
+                <button type="button" className="secondary" onClick={() => void rotate(item)}>Xoay 90°</button>
+              </>}
+              {index > 0 && <button type="button" className="secondary" onClick={() => move(index, -1)}>Đưa lên</button>}
+              {index < files.length - 1 && <button type="button" className="secondary" onClick={() => move(index, 1)}>Đưa xuống</button>}
+              <button type="button" className="secondary" onClick={() => setFiles(files.filter((file) => file.id !== item.id))}>Bỏ trang {index + 1}</button>
             </div>
           </li>)}</ol>}
+          {blocked && <p className="form-error" role="alert">Có ảnh chưa đạt. Hãy chụp lại, hoặc đánh dấu xác nhận vẫn gửi ảnh đó.</p>}
         </fieldset>
-        <button disabled={busy || files.length === 0}>Gửi bài</button>
+        <button disabled={busy || preparing || files.length === 0 || blocked}>Gửi bài</button>
       </form>)}
   </div>;
 }
