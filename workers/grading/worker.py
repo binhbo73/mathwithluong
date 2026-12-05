@@ -185,6 +185,9 @@ def process(engine: Engine, submission_id: UUID) -> None:
             examples = {}
         evaluation, ocr_warnings = extract(snapshot, pages, work.audit, examples)
         reasons = list(dict.fromkeys([*page_warnings, *ocr_warnings, *evaluation.result.review_reasons]))
+        if not reasons and os.getenv("GRADING_FORCE_TEACHER_REVIEW", "0") == "1":
+            work.audit["provider_calls"].append({"provider": "pilot", "candidate_passed": evaluation.result.passed})
+            reasons.append("pilot_teacher_review")
     except ProviderError as error:
         limit = BUSY_ATTEMPTS if error.code in BUSY_CODES else MAX_ATTEMPTS
         complete(engine, work, None, [error.code], retry=error.retryable and work.attempts < limit)

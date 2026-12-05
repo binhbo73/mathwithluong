@@ -195,6 +195,39 @@ python -m tools.evaluate_pilot tools/pilot_samples/reference.jsonl tools/pilot_s
 - Tạo bản dự đoán tự động bằng `python -m tools.export_pilot_predictions mapping.json predictions.jsonl`. Tệp `mapping.json` ánh xạ mã ẩn danh sang UUID bài nộp, lưu ngoài repo. Bản xuất lấy kết quả tự động trước khi giáo viên chỉnh và lấy ánh xạ trang theo bằng chứng. Với phép đo công thức, cung cấp bản phiên âm OCR hoặc dùng `--include-excerpts` sau khi đã kiểm tra các trích đoạn không chứa thông tin nhận dạng và gán nhãn đúng trích đoạn.
 - Trước khi mời học sinh thật, chốt ngưỡng với giáo viên. Chạy lại bộ đo với `--thresholds thresholds.json`, trong đó mỗi chỉ số cần một quy tắc `min` hoặc `max`. Công cụ báo lỗi nếu chỉ số được yêu cầu bị thiếu hoặc không đạt. Chỉ mở thí điểm sau khi cửa kiểm tra đạt và luồng Supabase → R2 → Redis → OCR → duyệt được xác minh bằng tài khoản thử.
 
+### Kiểm chứng điểm trên bài Toán viết tay
+
+1. Dùng môi trường thí điểm riêng. Chuẩn bị ảnh đã bỏ thông tin nhận dạng và nhãn do giáo viên xác nhận. Tách theo học sinh và nhóm đề, giữ bài dùng để đo ngoài kho ví dụ RAG. Thêm `group` vào từng dòng JSONL tham chiếu nếu muốn báo cáo riêng nhóm `chu-kho-doc`, `anh-mo` hoặc `cach-giai-khac`.
+2. Bật `GRADING_FORCE_TEACHER_REVIEW=1` trên worker. Bài đủ điều kiện tự chốt vẫn chờ giáo viên duyệt. Công cụ xuất thí điểm có thể lấy quyết định dự kiến của riêng nhóm này qua `--pilot-candidates`. Các bài thật sự thiếu bằng chứng vẫn được tính là chờ duyệt.
+3. Chạy cùng tập ảnh và phiên bản barem trên các cấu hình độc lập. Dùng `GRADING_EXAMPLES=0` để chạy lượt chỉ có barem. Bật `GRADING_EXAMPLES=1` để đo thêm RAG. `GRADING_EXAMPLE_SEARCH=0` chỉ tắt phần tìm theo embedding. Đặt `GRADING_MATHPIX_MODE=shadow` với `MATHPIX_APP_ID` và `MATHPIX_APP_KEY` để xem kết quả đọc độc lập trong audit trước khi thử chế độ `review`. `off` là mặc định.
+4. Chế độ Mathpix chọn tối đa ba vùng có công thức và tọa độ, ưu tiên bằng chứng chưa rõ hoặc độ tin cậy thấp. Mathpix nhận ảnh cắt và không nhận lời giải mẫu. Chế độ `review` chuyển mục bất đồng, khó đọc hoặc mất dịch vụ sang giáo viên. Chế độ `shadow` chỉ ghi audit. Hai lượt cùng đọc được công thức cũng không tự bỏ các lý do duyệt đã có.
+5. Bộ kiểm tra đại số so sánh đáp án ngắn với kết luận rõ trong các câu AI đề xuất đủ điểm. Ví dụ barem hỗ trợ `S={0;1}`, `x=1/2` hoặc đa thức một biến như `x^2-2x+1`. Viết tập nghiệm bằng dấu chấm phẩy. Phân thức có mẫu chứa biến, chứng minh, hình học và lời giải nhiều bước ngoài các dạng này cần được kiểm tra theo barem và quy trình duyệt. Kết quả bất đồng chỉ giữ điểm đề xuất để giáo viên xác minh.
+6. Dùng cùng bộ mã ca để xuất và so sánh các lượt chạy. `--serious-error` dùng đơn vị điểm của tập dữ liệu. Mọi trường hợp sai đạt/rớt đều được tính là lỗi đáng kể. Đánh giá đồng thời số ca tự chốt, tỷ lệ lỗi trên nhóm tự chốt, cận trên Wilson và kết quả theo nhóm ảnh.
+
+```powershell
+python -m tools.export_pilot_predictions mapping-baseline.json baseline.jsonl --pilot-candidates
+python -m tools.export_pilot_predictions mapping-rag.json rag.jsonl --pilot-candidates
+python -m tools.export_pilot_predictions mapping-ocr.json ocr.jsonl --pilot-candidates
+python -m tools.evaluate_pilot reference.jsonl ocr.jsonl --compare baseline.jsonl --compare rag.jsonl --serious-error 0.5 --thresholds thresholds.json
+```
+
+`mapping-*.json` ánh xạ cùng một mã ẩn danh tới bài nộp của từng lượt. Ngưỡng nghiệm thu áp dụng cho tệp dự đoán chính đứng sau tệp tham chiếu. Ví dụ có thể dùng `released_serious_error_upper95_wilson` với quy tắc `max`, `release_rate` với quy tắc `min` và `groups.chu-kho-doc.release_rate` cho nhóm chữ khó đọc. Chốt ngưỡng với giáo viên trước khi đọc kết quả. Khi tách lỗi đọc và lỗi chấm, đối chiếu một mẫu dòng phiên âm chuẩn với bản AI và kiểm từng mục barem trên chính các dòng đó.
+
+### Đo công thức bị bỏ sót và tách lỗi phiên âm khỏi lỗi chấm
+
+- Trên worker thí điểm, thử `GRADING_BLIND_READ_MODE=shadow`. Lượt này đọc toàn bộ ảnh đã chuẩn hóa mà chỉ nhận ảnh và số trang. Có thể chỉ định `GRADING_BLIND_READ_MODEL`; mặc định dùng model của lượt chấm đã chọn. Sau khi kiểm tra tỷ lệ cảnh báo sai, `review` sẽ giữ điểm để giáo viên xem trang có công thức chưa khớp. Giới hạn tám trang mỗi lượt. Nếu vượt giới hạn hoặc dịch vụ trả lỗi, chế độ `review` giữ bài để duyệt. Mặc định là `off`.
+- Phép đối chiếu tập trung vào các biểu thức có quan hệ như dấu bằng, bất đẳng thức và điều kiện thuộc tập. Hai cách viết khác nhau có thể tạo cảnh báo giả. Đánh giá bằng số ca làm đổi điểm và thời gian duyệt trước khi bật `review` diện rộng. Nhật ký chỉ lưu vị trí và số công thức chưa khớp.
+- Để tách lỗi phiên âm khỏi lỗi chấm, xuất bản nháp JSONL bằng `--transcript-template`. Tệp có `case_id`, `snapshot` barem đã chốt, phiên âm `ai` và các ô `teacher` đang là `null`. Giáo viên điền đủ các ô `teacher` theo số thứ tự câu, ví dụ `{"1":"$x=1$","2":""}`. Kiểm tra và bỏ thông tin nhận dạng ở cả phiên âm lẫn barem trước khi chạy hai lượt chấm. Dùng chuỗi rỗng cho câu bỏ trống và `[?]` cho phần không đọc được. Giữ nguyên cả lời giải sai trong bản giáo viên xác nhận. Công cụ gửi văn bản tới Gemini và xuất dự đoán JSONL cục bộ. Cả hai lượt dùng cùng model, barem và cách tính điểm. Kho RAG và ảnh không tham gia phép đối chứng này.
+
+```powershell
+python -m tools.export_pilot_predictions mapping.json transcript-cases.jsonl --transcript-template
+python -m tools.grade_pilot_transcripts transcript-cases.jsonl ai-text.jsonl --source ai
+python -m tools.grade_pilot_transcripts transcript-cases.jsonl teacher-text.jsonl --source teacher
+python -m tools.evaluate_pilot reference.jsonl teacher-text.jsonl --compare ai-text.jsonl
+```
+
+So sánh điểm và từng mục barem giữa hai lượt. Với các ca khác nhau, kiểm tra bản phiên âm nào làm đổi quyết định. Với các ca phiên âm đúng mà hai lượt vẫn sai, kiểm tra cách diễn đạt barem và quyết định của mô hình chấm.
+
 ## Nhật ký nghiệm thu
 
 | Bước | Kết quả |

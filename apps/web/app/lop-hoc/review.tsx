@@ -68,6 +68,19 @@ function scoreFromItems(question: Question, statuses: Record<string, ItemStatus 
 }
 
 function reasonLabel(reason: string) {
+  if (reason === "coverage_unavailable") return "Chưa đối chiếu được độ đầy đủ của bản chép";
+  if (reason.startsWith("coverage_missing:")) {
+    const [, question, page] = reason.split(":");
+    return question === "0" ? `Trang ${page} có công thức chưa khớp bản chép`
+      : `Câu ${question}, trang ${page} có công thức chưa khớp bản chép`;
+  }
+  if (reason === "independent_ocr_unavailable") return "Chưa chạy được lượt đọc ảnh độc lập";
+  if (reason === "pilot_teacher_review") return "Giáo viên xác nhận điểm trong đợt thí điểm";
+  if (reason.startsWith("math_answer_conflict:")) return `Câu ${reason.split(":")[1]} có kết quả đại số cần đối chiếu`;
+  if (reason.startsWith("independent_ocr_") || reason.startsWith("unreadable_evidence:")) {
+    const [, question, item] = reason.split(":");
+    return `Câu ${question}, mục ${item} cần đối chiếu ảnh bài làm`;
+  }
   if (reason.startsWith("recognition:")) return "Có câu OCR thiếu tin cậy";
   if (reason.startsWith("evidence:")) return "Có mục barem thiếu bằng chứng chắc chắn";
   if (reason.startsWith("duplicate_page:")) return `Trang ${reason.split(":")[1]} bị trùng`;
@@ -244,8 +257,8 @@ function ReviewEditor({ token, detail, applied, returned, regraded }: {
     }
   }
 
-  const reasons = [...new Set(detail.result.review_reasons.filter((item) => !aiFailed || !item.startsWith("ocr_"))
-    .map(reasonLabel))];
+  const reasons = new Map(detail.result.review_reasons.filter((item) => !aiFailed || !item.startsWith("ocr_"))
+    .map((item) => [reasonLabel(item), item]));
   const marked = new Set(detail.result.evidence.filter((item) => item.page !== null).map((item) => item.page as number));
 
   return <>
@@ -256,7 +269,11 @@ function ReviewEditor({ token, detail, applied, returned, regraded }: {
       </div>
       {detail.result.passed !== null && <Badge tone={detail.result.passed ? "green" : "red"}>{detail.result.passed ? "Đạt" : "Chưa đạt"}</Badge>}
       <span className="muted">Điểm đạt {detail.rubric.pass_score} · Barem {detail.submission.version_no}</span>
-      {reasons.length > 0 && <ul className="rv-reasons">{reasons.map((item) => <li key={item}>{item}</li>)}</ul>}
+      {reasons.size > 0 && <ul className="rv-reasons">{[...reasons].map(([label, reason]) => {
+        const target = reason.startsWith("coverage_missing:") ? Number(reason.split(":")[2]) : 0;
+        return <li key={label}>{target > 0 ? <button className="link-button" type="button"
+          onClick={() => { setSelected(null); setPage(target); }}>{label}</button> : label}</li>;
+      })}</ul>}
       {!detail.history.length && <div className="rv-summary-actions">
         <button type="button" className="secondary" disabled={busy} onClick={() => void regrade()}>
           <Icon name="sparkle" width={16} height={16} />Chấm lại bằng AI</button>
@@ -316,17 +333,21 @@ function ReviewEditor({ token, detail, applied, returned, regraded }: {
                 <p className="question-prompt"><PromptText text={question.prompt_md} /></p>
                 {question.answer_key && <p><b>Đáp án:</b> <MathText text={question.answer_key} /></p>}
               </details>
-              <ul className="rv-items">{question.items.map((item) => {
+              <ul className="rv-items">{question.items.map((item, itemPosition) => {
                 const evidence = detail.result.evidence.find((match) =>
                   match.question_id === question.question_id && match.item_code === item.code);
                 const chosen = statuses[itemKey(question.question_id, item.code)];
-                const unsure = !evidence || evidence.status === "uncertain" || evidence.confidence < 0.85;
+                const needsImageCheck = detail.result.review_reasons.some((reason) =>
+                  (reason.startsWith("independent_ocr_") || reason.startsWith("unreadable_evidence:")) &&
+                  reason.endsWith(`:${position + 1}:${itemPosition + 1}`));
+                const unsure = needsImageCheck || !evidence || evidence.status === "uncertain" || evidence.confidence < 0.85;
                 return <li key={item.code} data-status={chosen || "unset"} data-uncertain={unsure || undefined}>
                   <div className="rv-item-text">
                     <MathText text={item.description} />
                     <small>{item.points} điểm{item.required ? " · bắt buộc" : ""}</small>
                   </div>
                   <div className="rv-item-ai">
+                    {needsImageCheck && <span className="rv-ai rv-ai-uncertain">Cần đối chiếu ảnh</span>}
                     {evidence ? <>
                       <span className={`rv-ai rv-ai-${evidence.status}`}>AI: {statusLabels[evidence.status]} · {Math.round(evidence.confidence * 100)}%</span>
                       {evidence.page !== null && <button type="button" className="link-button" aria-pressed={selected === evidence}

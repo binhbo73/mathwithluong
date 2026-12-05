@@ -30,12 +30,13 @@ from apps.api.submission_schema import grading_jobs, submission_files, submissio
 from apps.api.submission_scan import scan_upload
 from apps.api.submission_storage import LocalStorage, R2Storage, SupabaseStorage
 from workers.grading.dispatch import QUEUE_NAME, TASK_NAME, dispatch_one, enqueue
-from workers.grading.providers import Extraction, ProviderError, ProviderOutput
+from workers.grading.providers import BlindRead, Extraction, Gemini, ProviderError, ProviderOutput, TextGrade
 from workers.grading import examples as example_search
 from workers.grading.local import drain, run_once
 from workers.grading.worker import claim, process, process_submission
 from tools.pilot_health import snapshot as pilot_snapshot
-from tools.export_pilot_predictions import predictions as pilot_predictions
+from tools.export_pilot_predictions import predictions as pilot_predictions, transcript_templates
+from tools.grade_pilot_transcripts import TranscriptCase, prediction as transcript_prediction
 from tools.privacy import purge, schedule
 
 
@@ -521,6 +522,78 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(result["review_reasons"], ["ocr_disagreement"])
         self.assertIsNone(result["passed"])
 
+    def test_draft_score_is_retained_when_exact_solution_check_detects_missing_root(self):
+        question_id = UUID(self.rubric[0]["question_id"])
+        with self.engine.begin() as db:
+            db.execute(update(bank_questions).where(bank_questions.c.id == question_id)
+                       .values(prompt_md="Giải x²=x", answer_key="S={0;1}"))
+        self.assignment_id, _ = self.create_assignment()
+        attempt = self.prepare_grading()
+        provider = FakeOCR()
+        provider.payload.questions[0].transcript = "$x^2=x$\n$S=\\{1\\}$"
+        with patch("workers.grading.pipeline.configured_providers", return_value=[provider]):
+            process(self.engine, UUID(attempt["id"]))
+        result = self.api("GET", f"/submissions/{attempt['id']}/result", actor="teacher")
+        self.assertEqual(result["total"], "2.00")
+        self.assertIsNone(result["passed"])
+        self.assertEqual(result["review_reasons"], ["math_answer_conflict:1"])
+        self.assertEqual(result["audit"]["provider_calls"][-1]["outcome"], "disagrees")
+
+    def test_pilot_export_distinguishes_forced_review_from_real_uncertainty(self):
+        attempt = self.prepare_grading()
+        task_id = UUID(attempt["id"])
+        with (patch.dict(os.environ, {"GRADING_FORCE_TEACHER_REVIEW": "1"}),
+              patch("workers.grading.pipeline.configured_providers", return_value=[FakeOCR()])):
+            process(self.engine, task_id)
+        result = self.api("GET", f"/submissions/{attempt['id']}/result", actor="teacher")
+        self.assertEqual(result["review_reasons"], ["pilot_teacher_review"])
+        self.assertIsNone(result["passed"])
+        self.assertIsNone(pilot_predictions(self.engine, {"one": task_id}, False)[0]["passed"])
+        self.assertIs(pilot_predictions(self.engine, {"one": task_id}, False, True)[0]["passed"], True)
+
+    def test_blind_page_check_finds_an_omission_and_holds_the_normal_worker_result(self):
+        attempt = self.prepare_grading()
+        provider = FakeOCR()
+        provider.key = "test"
+        blind = BlindRead.model_validate({"lines": [{"question": 1, "page": 1, "formula": "x>=0"}]})
+        with (patch.dict(os.environ, {"GRADING_BLIND_READ_MODE": "review"}),
+              patch("workers.grading.pipeline.configured_providers", return_value=[provider]),
+              patch.object(Gemini, "read_formulas", return_value=(blind, {"model": "blind-fixture"}))):
+            process(self.engine, UUID(attempt["id"]))
+        result = self.api("GET", f"/submissions/{attempt['id']}/result", actor="teacher")
+        self.assertEqual(result["total"], "2.00")
+        self.assertIsNone(result["passed"])
+        self.assertEqual(result["review_reasons"], ["coverage_missing:1:1"])
+
+    def test_text_only_pilot_uses_pinned_rubric_and_rejects_duplicate_evidence(self):
+        attempt = self.prepare_grading()
+        with patch("workers.grading.pipeline.configured_providers", return_value=[FakeOCR()]):
+            process(self.engine, UUID(attempt["id"]))
+        template = transcript_templates(self.engine, {"anonymous": UUID(attempt["id"])})[0]
+        self.assertEqual(template["teacher"], {"1": None})
+        self.assertIn("$x = 1$", template["ai"]["1"])
+        self.assertNotIn(attempt["id"], str(template))
+        case = TranscriptCase.model_validate({**template, "ai": {"1": "x=[?]"}, "teacher": {"1": "x=1"}})
+        met = {"question": 1, "item": 1, "status": "met", "confidence": .99}
+        output = TextGrade.model_validate({"decisions": [met]})
+        self.assertTrue(transcript_prediction(case, output, "teacher")["passed"])
+        self.assertIsNone(transcript_prediction(case, output, "ai")["passed"])
+        with self.assertRaisesRegex(ProviderError, "ocr_invalid_reference"):
+            transcript_prediction(case, TextGrade.model_validate({"decisions": [met, met]}), "teacher")
+
+    def test_weaker_fallback_keeps_stronger_evidence(self):
+        attempt = self.prepare_grading()
+        primary = FakeOCR(warnings=["rotated_or_blurry"])
+        fallback = FakeOCR(recognition=.2, status="uncertain")
+        fallback.model = "fallback"
+        with patch("workers.grading.pipeline.configured_providers", return_value=[primary, fallback]):
+            process(self.engine, UUID(attempt["id"]))
+        result = self.api("GET", f"/submissions/{attempt['id']}/result", actor="teacher")
+        self.assertEqual(fallback.calls, 1)
+        self.assertEqual(result["total"], "2.00")
+        self.assertEqual(result["evidence"][0]["status"], "met")
+        self.assertEqual(result["review_reasons"], ["rotated_or_blurry"])
+
     def review_request(self, *, score="1.50", revision=0, reason="Đã đối chiếu bài gốc", **kwargs):
         return {
             "expected_revision": revision, "request_id": str(uuid4()), "reason": reason,
@@ -633,7 +706,7 @@ class SubmissionTests(unittest.TestCase):
         }])
         audit = self.api("GET", f"/submissions/{second['id']}/result", actor="teacher")["audit"]
         self.assertEqual(audit["provider_calls"][0]["examples"], 1)
-        self.assertEqual(audit["prompt_version"], "ocr-evidence-v5")
+        self.assertEqual(audit["prompt_version"], "ocr-evidence-v6")
 
         # Ví dụ chỉ thuộc giáo viên của lớp; bài đang chấm không tự làm ví dụ cho chính nó.
         with patch.object(example_search, "teacher_of", return_value=uuid4()):
@@ -683,6 +756,12 @@ class SubmissionTests(unittest.TestCase):
         orthogonal = lambda model, texts: [[0.0, 1.0] + [0.0] * 766 for _ in texts]
         with patch.dict(os.environ, {"GEMINI_API_KEY": "k"}), patch.object(example_search, "embed", side_effect=orthogonal):
             self.assertEqual(example_search.retrieve(self.engine, UUID(second["id"]), snapshot), {})
+        other_topic = snapshot.model_copy(update={"questions": [
+            snapshot.questions[0], snapshot.questions[1].model_copy(update={"topic_id": uuid4()}),
+        ]})
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "k"}), patch.object(example_search, "embed", side_effect=same) as embed:
+            self.assertEqual(example_search.retrieve(self.engine, UUID(second["id"]), other_topic), {})
+            embed.assert_not_called()
         provider = FakeOCR()
         with (
             patch("workers.grading.pipeline.configured_providers", return_value=[provider]),
