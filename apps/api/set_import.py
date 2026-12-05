@@ -584,6 +584,18 @@ def used_by_assignment(set_id: UUID, actor, db) -> bool:
     return any(str(item.get("question_id")) in ids for draft in drafts for item in (draft or {}).get("questions", []))
 
 
+@router.delete("/{set_id}", status_code=204)
+def delete_set(set_id: UUID, actor: Teacher, db: Database):
+    """Xoá bộ đề cùng câu hỏi và tệp gốc. Bộ đề đang dùng trong bài giao thì phải xoá bài giao trước."""
+    owned_set(set_id, actor, db)
+    if used_by_assignment(set_id, actor, db):
+        raise HTTPException(409, "Bộ đề đang được dùng trong bài giao. Hãy xoá các bài giao đó trước.")
+    db.execute(delete(questions).where(questions.c.set_id == set_id))
+    db.execute(delete(question_set_sources).where(question_set_sources.c.set_id == set_id))
+    db.execute(delete(question_sets).where(question_sets.c.id == set_id))
+    return Response(status_code=204)
+
+
 @router.get("/{set_id}/sources/{kind}")
 def download_source(set_id: UUID, kind: Kind, actor: Teacher, db: Database):
     owned_set(set_id, actor, db, lock=False)

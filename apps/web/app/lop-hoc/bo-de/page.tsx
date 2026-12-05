@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { Icon } from "../../icons";
-import { useData, type QuestionSet } from "../data";
+import { useData, type QuestionSet, type Topic } from "../data";
 import { kickJobs, request } from "../request";
 import { MathText, PromptText } from "../math-text";
 import { StudyNotesView } from "../result-detail";
@@ -26,7 +26,7 @@ const statusBadge = (set: QuestionSet) => set.status === "processing"
 
 function QuestionBank() {
   const { token } = useSession();
-  const { sets, topics, loading, reloadSets } = useData();
+  const { sets, topics, loading, reloadSets, reloadTopics } = useData();
   const processing = sets.some((set) => set.status === "processing" || set.notes_status === "pending");
   const [retrying, setRetrying] = useState("");
   const params = useSearchParams();
@@ -37,6 +37,7 @@ function QuestionBank() {
   const [detail, setDetail] = useState<QuestionSet | null>(null);
   const [opening, setOpening] = useState("");
   const [topicOpen, setTopicOpen] = useState(false);
+  const [editingTopic, setEditingTopic] = useState<Topic | null>(null);
   const [detailPage, setDetailPage] = useState(0);
   const [detailView, setDetailView] = useState<"cau" | "de" | "barem">("cau");
   const { push } = useToast();
@@ -71,6 +72,29 @@ function QuestionBank() {
       })
       .catch((failure: Error) => push({ tone: "error", title: "Chưa soạn được", text: failure.message }))
       .finally(() => setRetrying(""));
+  }
+
+  function deleteSet(set: QuestionSet) {
+    if (!window.confirm(`Xoá bộ đề “${set.title}”? Toàn bộ câu hỏi và tệp gốc của bộ đề sẽ bị xoá, không khôi phục được.`)) return;
+    setRetrying(set.id);
+    request(token, `/question-sets/${set.id}`, undefined, "DELETE")
+      .then(async () => {
+        setDetail(null);
+        await reloadSets();
+        push({ tone: "success", title: "Đã xoá bộ đề", text: set.title });
+      })
+      .catch((failure: Error) => push({ tone: "error", title: "Chưa xoá được bộ đề", text: failure.message }))
+      .finally(() => setRetrying(""));
+  }
+
+  function deleteTopic(topic: Topic) {
+    if (!window.confirm(`Xoá chủ đề “${topic.name}”? Các câu hỏi đang gắn chủ đề này vẫn giữ nguyên, chỉ bỏ gắn chủ đề.`)) return;
+    request(token, `/topics/${topic.id}`, undefined, "DELETE")
+      .then(async () => {
+        await reloadTopics();
+        push({ tone: "success", title: "Đã xoá chủ đề", text: topic.name });
+      })
+      .catch((failure: Error) => push({ tone: "error", title: "Chưa xoá được chủ đề", text: failure.message }));
   }
 
   async function downloadSource(set: QuestionSet, kind: "questions" | "rubric") {
@@ -116,7 +140,7 @@ function QuestionBank() {
     <PageHeader title="Bộ đề" description="Ngân hàng câu hỏi dùng để giao bài cho các lớp."
       actions={tab === "bo-de"
         ? <Link className="action" href="/lop-hoc/bo-de/tao"><Icon name="plus" />Tạo bộ đề</Link>
-        : <button type="button" onClick={() => setTopicOpen(true)}><Icon name="plus" />Thêm chủ đề</button>} />
+        : <button type="button" onClick={() => { setEditingTopic(null); setTopicOpen(true); }}><Icon name="plus" />Thêm chủ đề</button>} />
 
     <Tabs label="Ngân hàng đề" value={tab} onChange={changeTab}
       items={[{ id: "bo-de", label: "Bộ đề", count: sets.length }, { id: "chu-de", label: "Chủ đề", count: topics.length }]} />
@@ -137,25 +161,38 @@ function QuestionBank() {
           action={<Link className="action" href="/lop-hoc/bo-de/tao"><Icon name="plus" />Tạo bộ đề</Link>} />
           : !visibleSets.length ? <EmptyState icon="search" title="Không tìm thấy bộ đề phù hợp" />
           : <div className="table-wrap"><table className="table clickable">
-            <thead><tr><th>Tên bộ đề</th><th>Trạng thái</th><th>Mô tả</th><th aria-label="Mở" /></tr></thead>
+            <thead><tr><th>Tên bộ đề</th><th>Trạng thái</th><th>Mô tả</th><th aria-label="Thao tác" /></tr></thead>
             <tbody>{visibleSets.map((set) => <tr key={set.id} onClick={() => open(set)} tabIndex={0}
               onKeyDown={(event) => { if (event.key === "Enter") open(set); }}>
               <td><span className="cell-title"><span className="row-icon"><Icon name="book" width={18} height={18} /></span>{set.title}</span></td>
               <td className="nowrap">{statusBadge(set)}</td>
               <td className="muted clamp">{set.status === "failed" ? set.import_error : set.description || "—"}</td>
-              <td className="cell-end">{opening === set.id ? <span className="spinner dark" /> : <Icon name="chevron-right" width={18} height={18} />}</td>
+              <td className="cell-end nowrap" onClick={(event) => event.stopPropagation()}>
+                {set.status === "ready" && <Link className="icon-button subtle" href={`/lop-hoc/bo-de/sua?id=${set.id}`}
+                  aria-label={`Sửa ${set.title}`} title="Sửa bộ đề"><Icon name="edit" width={17} height={17} /></Link>}
+                <button type="button" className="icon-button subtle danger" aria-label={`Xoá ${set.title}`} title="Xoá bộ đề"
+                  disabled={retrying === set.id || set.status === "processing"} onClick={() => deleteSet(set)}>
+                  <Icon name="trash" width={17} height={17} /></button>
+                {opening === set.id ? <span className="spinner dark" /> : <Icon name="chevron-right" width={18} height={18} />}
+              </td>
             </tr>)}</tbody>
           </table></div>
       ) : !topics.length ? <EmptyState icon="layers" title="Chưa có chủ đề"
         text="Chủ đề giúp gắn câu hỏi và gợi ý tài liệu ôn tập theo đúng phần học sinh còn yếu."
-        action={<button type="button" onClick={() => setTopicOpen(true)}><Icon name="plus" />Thêm chủ đề</button>} />
+        action={<button type="button" onClick={() => { setEditingTopic(null); setTopicOpen(true); }}><Icon name="plus" />Thêm chủ đề</button>} />
         : !visibleTopics.length ? <EmptyState icon="search" title="Không tìm thấy chủ đề phù hợp" />
         : <div className="table-wrap"><table className="table">
-          <thead><tr><th>Chủ đề</th><th>Mã</th><th>Khối</th></tr></thead>
+          <thead><tr><th>Chủ đề</th><th>Mã</th><th>Khối</th><th aria-label="Thao tác" /></tr></thead>
           <tbody>{visibleTopics.map((topic) => <tr key={topic.id}>
             <td><span className="cell-title"><span className="row-icon"><Icon name="layers" width={18} height={18} /></span>{topic.name}</span></td>
             <td><code>{topic.slug}</code></td>
             <td><Badge tone="red">Khối {topic.grade_level}</Badge></td>
+            <td className="cell-end nowrap">
+              <button type="button" className="icon-button subtle" aria-label={`Sửa ${topic.name}`} title="Sửa chủ đề"
+                onClick={() => { setEditingTopic(topic); setTopicOpen(true); }}><Icon name="edit" width={17} height={17} /></button>
+              <button type="button" className="icon-button subtle danger" aria-label={`Xoá ${topic.name}`} title="Xoá chủ đề"
+                onClick={() => deleteTopic(topic)}><Icon name="trash" width={17} height={17} /></button>
+            </td>
           </tr>)}</tbody>
         </table></div>}
     </section>
@@ -164,6 +201,8 @@ function QuestionBank() {
       description={detail ? `${detail.questions?.length ?? 0} câu · tổng ${total} điểm` : undefined}
       footer={<>
         <button type="button" className="secondary" onClick={() => setDetail(null)}>Đóng</button>
+        {detail && <button type="button" className="secondary danger-text" disabled={retrying === detail.id}
+          onClick={() => deleteSet(detail)}><Icon name="trash" />Xoá bộ đề</button>}
         {detail && detail.status === "ready" && <Link className="action secondary" href={`/lop-hoc/bo-de/sua?id=${detail.id}`}>
           <Icon name="file" />Sửa bộ đề</Link>}
         {detail && detail.status !== "ready" && detail.status !== undefined ? null
@@ -220,29 +259,40 @@ function QuestionBank() {
         onChange={(next) => { setDetailPage(next); document.querySelector(".drawer .layer-body")?.scrollTo({ top: 0, behavior: "smooth" }); }} /></>}
     </Drawer>
 
-    <TopicDrawer open={topicOpen} onClose={() => setTopicOpen(false)} />
+    <TopicDrawer open={topicOpen} topic={editingTopic} onClose={() => { setTopicOpen(false); setEditingTopic(null); }} />
   </>;
 }
 
-function TopicDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+function TopicDrawer({ open, topic, onClose }: { open: boolean; topic: Topic | null; onClose: () => void }) {
   const { token } = useSession();
   const { reloadTopics } = useData();
   const { push } = useToast();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [edited, setEdited] = useState(false);
+  const [grade, setGrade] = useState(9);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  // Mở để sửa: điền sẵn chủ đề đang chọn; mở để thêm: để trống.
+  useEffect(() => {
+    if (!open) return;
+    setName(topic?.name ?? "");
+    setSlug(topic?.slug ?? "");
+    setGrade(topic?.grade_level ?? 9);
+    setEdited(Boolean(topic));
+    setError("");
+  }, [open, topic]);
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
     setBusy(true);
     setError("");
-    request(token, "/topics", { name, slug, grade_level: Number(form.get("grade_level")) })
+    const body = { name, slug, grade_level: grade };
+    (topic ? request(token, `/topics/${topic.id}`, body, "PUT") : request(token, "/topics", body))
       .then(async () => {
         await reloadTopics();
-        push({ tone: "success", title: "Đã thêm chủ đề", text: name });
+        push({ tone: "success", title: topic ? "Đã lưu chủ đề" : "Đã thêm chủ đề", text: name });
         setName(""); setSlug(""); setEdited(false);
         onClose();
       })
@@ -250,10 +300,11 @@ function TopicDrawer({ open, onClose }: { open: boolean; onClose: () => void }) 
       .finally(() => setBusy(false));
   }
 
-  return <Drawer open={open} onClose={onClose} title="Thêm chủ đề" description="Ví dụ: Phương trình bậc hai, Hệ thức lượng…"
+  return <Drawer open={open} onClose={onClose} title={topic ? "Sửa chủ đề" : "Thêm chủ đề"}
+    description="Ví dụ: Phương trình bậc hai, Hệ thức lượng…"
     footer={<>
       <button type="button" className="secondary" onClick={onClose}>Huỷ</button>
-      <button form="topic-form" disabled={busy} data-loading={busy || undefined}>Thêm chủ đề</button>
+      <button form="topic-form" disabled={busy} data-loading={busy || undefined}>{topic ? "Lưu thay đổi" : "Thêm chủ đề"}</button>
     </>}>
     <form id="topic-form" className="form" onSubmit={submit}>
       {error && <p className="form-error" role="alert">{error}</p>}
@@ -264,7 +315,7 @@ function TopicDrawer({ open, onClose }: { open: boolean; onClose: () => void }) 
       <label>Mã chủ đề<input value={slug} maxLength={200} required pattern="[a-z0-9]+(-[a-z0-9]+)*" className="mono"
         onChange={(event) => { setSlug(event.target.value); setEdited(true); }} />
         <span className="hint">Tự tạo từ tên; chỉ gồm chữ thường không dấu, số và dấu gạch ngang.</span></label>
-      <label>Khối<select name="grade_level" defaultValue="9" required>
+      <label>Khối<select name="grade_level" value={grade} onChange={(event) => setGrade(Number(event.target.value))} required>
         {[6, 7, 8, 9, 10, 11, 12].map((value) => <option key={value} value={value}>Khối {value}</option>)}
       </select></label>
     </form>

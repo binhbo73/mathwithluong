@@ -2045,3 +2045,8 @@ tr[data-waiting] { cursor: default; opacity: .75; }
 .transcript-line { min-height: 1.4em; line-height: 1.7; }
 .transcript-line .math-text { white-space: normal; }
 mark.unreadable { padding: 0 .2rem; border-radius: 4px; background: #fde68a; color: #92400e; font-weight: 700; }
+
+/* ------------------------------------------------------------------ Nút sửa/xoá trên từng dòng */
+a.icon-button { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.cell-end.nowrap { display: flex; align-items: center; justify-content: flex-end; gap: .15rem; }
+.icon-button.subtle.danger { color: var(--muted); }

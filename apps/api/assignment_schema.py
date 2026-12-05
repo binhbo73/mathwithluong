@@ -97,6 +97,12 @@ class RevisionRequest(Input):
 class ReviseRubric(RevisionRequest):
     pass_score: Points
     questions: list[RubricQuestion] = Field(min_length=1, max_length=100)
+    # Bài đã phát hành vẫn đổi được tên, giờ mở, hạn nộp, số lượt và nộp muộn (áp dụng khi phát hành bản mới).
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    open_at: AwareDatetime | None = None
+    due_at: AwareDatetime | None = None
+    max_attempts: int | None = Field(default=None, ge=1, le=20)
+    allow_late: bool | None = None
 
 
 class SnapshotQuestion(RubricQuestion):

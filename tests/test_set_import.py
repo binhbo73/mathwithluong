@@ -225,6 +225,57 @@ class SetImportTests(unittest.TestCase):
             self.assertEqual(self.call("POST", "/jobs/kick", actor="student")["notes"], 0)
         self.assertEqual(self.call("GET", f"/question-sets/{set_id}")["notes_status"], "ready")
 
+    def test_teacher_edits_and_deletes_sets_topics_classes_assignments_and_resources(self):
+        set_id = self.ready_set()
+        question_id = self.call("GET", f"/question-sets/{set_id}")["questions"][0]["id"]
+        # Chủ đề: sửa, xoá (câu hỏi đang gắn được bỏ gắn).
+        topic = self.call("POST", "/topics", 201, json={"name": "Phương trình", "grade_level": 9, "slug": "phuong-trinh"})
+        renamed = self.call("PUT", f"/topics/{topic['id']}", json={"name": "Phương trình bậc nhất", "grade_level": 9,
+                                                                   "slug": "pt-bac-nhat"})
+        self.assertEqual(renamed["slug"], "pt-bac-nhat")
+        self.call("PUT", f"/topics/{topic['id']}", 422, json={"name": "A", "grade_level": 9, "slug": "a",
+                                                              "parent_id": topic["id"]})
+        # Lớp: đổi tên, năm học.
+        room = self.call("POST", "/classes", 201, json={"name": "9D", "school_year": "2026-2027"})
+        changed = self.call("PATCH", f"/classes/{room['id']}", json={"name": "9D1", "school_year": "2027-2028"})
+        self.assertEqual((changed["name"], changed["school_year"]), ("9D1", "2027-2028"))
+        self.call("PATCH", f"/classes/{room['id']}", 422, json={"school_year": "2027-2029"})
+        resource = self.call("POST", "/learning-resources", 201, json={
+            "class_id": room["id"], "topic_id": topic["id"], "title": "Bài giảng", "url": "https://example.com/a"})
+        self.call("DELETE", f"/topics/{topic['id']}", 409)  # còn tài liệu
+        edited = self.call("PUT", f"/learning-resources/{resource['id']}", json={
+            "class_id": room["id"], "topic_id": topic["id"], "title": "Bài giảng mới", "url": "https://example.com/b"})
+        self.assertEqual(edited["title"], "Bài giảng mới")
+        self.call("DELETE", f"/learning-resources/{resource['id']}", 404, actor="other")  # không phải của mình
+        self.call("DELETE", f"/learning-resources/{resource['id']}", 204)
+        self.call("DELETE", f"/topics/{topic['id']}", 204)
+        self.assertNotIn(topic["id"], [item["id"] for item in self.call("GET", "/topics")])
+        # Bài giao: phát hành rồi đổi hạn nộp; lớp và bộ đề còn bài giao thì chưa xoá được.
+        assignment = self.call("POST", "/assignments", 201, json={
+            "class_id": room["id"], "title": "Bài 4", "open_at": "2020-01-01T00:00:00Z",
+            "due_at": "2099-01-01T00:00:00Z", "pass_score": "1",
+            "questions": [{"question_id": question_id, "items": [{"code": "A", "description": "Đúng", "points": "2"}]}],
+        })
+        self.call("POST", f"/assignments/{assignment['id']}/publish", json={"expected_revision": 1})
+        revised = self.call("POST", f"/assignments/{assignment['id']}/rubric/versions", json={
+            "expected_revision": 1, "pass_score": "1", "title": "Bài 4 (gia hạn)", "due_at": "2099-06-01T00:00:00Z",
+            "questions": [{"question_id": question_id, "items": [{"code": "A", "description": "Đúng", "points": "2"}]}],
+        })
+        self.assertEqual(revised["draft"]["title"], "Bài 4 (gia hạn)")
+        self.assertTrue(revised["draft"]["due_at"].startswith("2099-06-01"))
+        self.call("POST", f"/assignments/{assignment['id']}/rubric/versions", 422, json={
+            "expected_revision": 2, "pass_score": "1", "open_at": "2099-07-01T00:00:00Z",
+            "questions": [{"question_id": question_id, "items": [{"code": "A", "description": "Đúng", "points": "2"}]}],
+        })
+        self.call("DELETE", f"/classes/{room['id']}", 409)
+        self.call("DELETE", f"/question-sets/{set_id}", 409)
+        self.call("DELETE", f"/assignments/{assignment['id']}", 404, actor="other")
+        self.call("DELETE", f"/assignments/{assignment['id']}", 204)
+        self.call("DELETE", f"/classes/{room['id']}", 204)
+        self.call("DELETE", f"/question-sets/{set_id}", 404, actor="other")
+        self.call("DELETE", f"/question-sets/{set_id}", 204)
+        self.call("GET", f"/question-sets/{set_id}", 404)
+
     def test_teacher_edits_reorders_adds_and_removes_questions(self):
         set_id = self.ready_set()
         first, second = self.call("GET", f"/question-sets/{set_id}")["questions"]

@@ -6,8 +6,8 @@ import os
 from collections import Counter
 
 from fastapi import APIRouter, HTTPException, Response
-from pydantic import BaseModel, Field
-from sqlalchemy import insert, select, update
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import delete, func, insert, select, update
 
 from workers.grading import scoring
 from workers.grading.rubric import scoring_questions
@@ -224,10 +224,29 @@ def revise_rubric(assignment_id: UUID, data: ReviseRubric, actor: Teacher, db: D
         {**question.model_dump(), **revision.model_dump()}
         for question, revision in zip(current.questions, data.questions, strict=True)
     ]
-    snapshot = Snapshot.model_validate({
-        **current.model_dump(), "questions": revised_questions, "pass_score": data.pass_score,
-    })
+    settings = data.model_dump(include={"title", "open_at", "due_at", "max_attempts", "allow_late"}, exclude_none=True)
+    try:
+        snapshot = Snapshot.model_validate({
+            **current.model_dump(), **settings, "questions": revised_questions, "pass_score": data.pass_score,
+        })
+    except ValidationError as error:
+        raise HTTPException(422, [item["msg"] for item in error.errors()]) from error
     return save_draft(assignment_id, row["revision"], snapshot, db)
+
+
+@router.delete("/{assignment_id}", status_code=204)
+def delete_assignment(assignment_id: UUID, actor: Teacher, db: Database):
+    """Xoá bài giao chưa có bài nộp nào (bài đã có học sinh nộp thì giữ lại để không mất điểm)."""
+    from .submission_schema import submissions
+
+    if db.scalar(select(assignments.c.id).where(owned_filter(assignment_id, actor))) is None:
+        raise HTTPException(404, "Không tìm thấy bài giao")
+    if db.scalar(select(func.count()).select_from(submissions).where(submissions.c.assignment_id == assignment_id)):
+        raise HTTPException(409, "Bài giao đã có học sinh nộp bài nên không xoá được (để giữ điểm của các em). "
+                                 "Bạn có thể đổi hạn nộp để đóng bài.")
+    db.execute(delete(versions).where(versions.c.assignment_id == assignment_id))
+    db.execute(delete(assignments).where(assignments.c.id == assignment_id))
+    return Response(status_code=204)
 
 
 @router.post("/{assignment_id}/publish")

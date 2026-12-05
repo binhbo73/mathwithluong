@@ -3,7 +3,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import Field, HttpUrl, model_validator
-from sqlalchemy import insert, select
+from sqlalchemy import delete, insert, select, update
 
 from .assignment_schema import Snapshot, assignments, versions
 from .auth import Actor, Teacher
@@ -61,11 +61,39 @@ def create(data: ResourceInput, actor: Teacher, db: Database):
     return resource_view(row)
 
 
+def owned_resource(resource_id: UUID, actor, db: Database) -> None:
+    if db.scalar(select(learning_resources.c.id).join(classes).where(
+            learning_resources.c.id == resource_id, classes.c.teacher_id == actor.id)) is None:
+        raise HTTPException(404, "Không tìm thấy tài liệu")
+
+
+@router.put("/learning-resources/{resource_id}")
+def edit_resource(resource_id: UUID, data: ResourceInput, actor: Teacher, db: Database):
+    owned_resource(resource_id, actor, db)
+    if db.scalar(select(classes.c.id).where(classes.c.id == data.class_id, classes.c.teacher_id == actor.id)) is None:
+        raise HTTPException(404, "Không tìm thấy lớp")
+    if db.scalar(select(topics.c.id).where(topics.c.id == data.topic_id)) is None:
+        raise HTTPException(422, "Không tìm thấy chủ đề")
+    if data.stream_uid:
+        require_private_video(data.stream_uid, data.start_seconds)
+    row = db.execute(update(learning_resources).where(learning_resources.c.id == resource_id).values(
+        **data.model_dump(exclude={"url"}), url=str(data.url) if data.url else None,
+    ).returning(learning_resources)).mappings().one()
+    return {**resource_view(row), "stream_uid": row["stream_uid"]}
+
+
+@router.delete("/learning-resources/{resource_id}", status_code=204)
+def delete_resource(resource_id: UUID, actor: Teacher, db: Database):
+    owned_resource(resource_id, actor, db)
+    db.execute(delete(learning_resources).where(learning_resources.c.id == resource_id))
+    return Response(status_code=204)
+
+
 @router.get("/learning-resources")
 def list_resources(actor: Teacher, db: Database):
     rows = db.execute(select(learning_resources).join(classes).where(classes.c.teacher_id == actor.id)
                       .order_by(learning_resources.c.title, learning_resources.c.id)).mappings()
-    return [resource_view(row) for row in rows]
+    return [{**resource_view(row), "stream_uid": row["stream_uid"]} for row in rows]
 
 
 @router.get("/learning-resources/{resource_id}/playback")

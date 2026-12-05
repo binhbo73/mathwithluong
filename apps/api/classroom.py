@@ -67,7 +67,18 @@ class LockInput(Input):
 
 
 class ClassSettings(Input):
-    show_leaderboard: bool
+    show_leaderboard: bool | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    school_year: str | None = Field(default=None, pattern=r"^[0-9]{4}-[0-9]{4}$")
+
+    @field_validator("school_year")
+    @classmethod
+    def consecutive_years(cls, value: str | None) -> str | None:
+        if value is not None:
+            start, end = map(int, value.split("-"))
+            if end != start + 1:
+                raise ValueError("Năm học phải gồm hai năm liên tiếp")
+        return value
 
 
 def now() -> datetime:
@@ -292,9 +303,26 @@ def run_admin(action, *args) -> None:
 
 @router.patch("/classes/{class_id}")
 def update_class(class_id: UUID, data: ClassSettings, actor: Teacher, db: Database):
-    owned_class(class_id, actor, db)
+    row = owned_class(class_id, actor, db)
+    values = data.model_dump(exclude_none=True)
+    if not values:
+        return dict(row)
     return dict(db.execute(update(classes).where(classes.c.id == class_id)
-                           .values(show_leaderboard=data.show_leaderboard).returning(classes)).mappings().one())
+                           .values(**values).returning(classes)).mappings().one())
+
+
+@router.delete("/classes/{class_id}", status_code=204)
+def delete_class(class_id: UUID, actor: Teacher, db: Database):
+    """Xoá lớp (học sinh chỉ rời lớp, tài khoản vẫn giữ). Lớp còn bài giao thì phải xoá bài giao trước."""
+    from .review_schema import learning_resources
+
+    owned_class(class_id, actor, db)
+    if db.scalar(select(func.count()).select_from(assignments).where(assignments.c.class_id == class_id)):
+        raise HTTPException(409, "Lớp còn bài giao. Hãy xoá các bài giao của lớp trước.")
+    db.execute(delete(learning_resources).where(learning_resources.c.class_id == class_id))
+    db.execute(delete(memberships).where(memberships.c.class_id == class_id))
+    db.execute(delete(classes).where(classes.c.id == class_id))
+    return Response(status_code=204)
 
 
 @router.get("/me/profile")

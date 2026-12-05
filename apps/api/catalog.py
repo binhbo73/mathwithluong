@@ -3,9 +3,9 @@ from decimal import Decimal
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
-from sqlalchemy import func, insert, select
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -157,15 +157,54 @@ def list_topics(actor: Actor, db: Database):
 
 @router.post("/topics", status_code=201)
 def create_topic(data: TopicInput, actor: Teacher, db: Database):
-    if data.parent_id is not None:
-        grade = db.scalar(select(topics.c.grade_level).where(topics.c.id == data.parent_id))
-        if grade != data.grade_level:
-            raise HTTPException(422, "Chủ đề cha phải tồn tại và cùng khối")
+    check_parent(data, db)
     try:
         return dict(db.execute(insert(topics).values(id=uuid4(), **data.model_dump())
                                .returning(topics)).mappings().one())
     except IntegrityError as error:
         raise HTTPException(409, "Mã chủ đề đã tồn tại trong khối này") from error
+
+
+def check_parent(data: TopicInput, db: Database, topic_id: UUID | None = None) -> None:
+    if data.parent_id is None:
+        return
+    if data.parent_id == topic_id:
+        raise HTTPException(422, "Chủ đề không thể là cha của chính nó")
+    grade = db.scalar(select(topics.c.grade_level).where(topics.c.id == data.parent_id))
+    if grade != data.grade_level:
+        raise HTTPException(422, "Chủ đề cha phải tồn tại và cùng khối")
+
+
+@router.put("/topics/{topic_id}")
+def edit_topic(topic_id: UUID, data: TopicInput, actor: Teacher, db: Database):
+    check_parent(data, db, topic_id)
+    if data.grade_level != db.scalar(select(topics.c.grade_level).where(topics.c.id == topic_id)) and db.scalar(
+            select(func.count()).select_from(topics).where(topics.c.parent_id == topic_id)):
+        raise HTTPException(409, "Chủ đề đang có chủ đề con nên không đổi khối được")
+    try:
+        row = db.execute(update(topics).where(topics.c.id == topic_id).values(**data.model_dump())
+                         .returning(topics)).mappings().one_or_none()
+    except IntegrityError as error:
+        raise HTTPException(409, "Mã chủ đề đã tồn tại trong khối này") from error
+    if row is None:
+        raise HTTPException(404, "Không tìm thấy chủ đề")
+    return dict(row)
+
+
+@router.delete("/topics/{topic_id}", status_code=204)
+def delete_topic(topic_id: UUID, actor: Teacher, db: Database):
+    """Xoá chủ đề: câu hỏi đang gắn chủ đề này được bỏ gắn (giữ nguyên câu hỏi)."""
+    from .review_schema import learning_resources
+
+    if db.scalar(select(topics.c.id).where(topics.c.id == topic_id)) is None:
+        raise HTTPException(404, "Không tìm thấy chủ đề")
+    if db.scalar(select(func.count()).select_from(topics).where(topics.c.parent_id == topic_id)):
+        raise HTTPException(409, "Chủ đề đang có chủ đề con. Hãy xoá hoặc chuyển các chủ đề con trước.")
+    if db.scalar(select(func.count()).select_from(learning_resources).where(learning_resources.c.topic_id == topic_id)):
+        raise HTTPException(409, "Chủ đề đang có tài liệu ôn tập. Hãy xoá các tài liệu đó trước.")
+    db.execute(update(questions).where(questions.c.topic_id == topic_id).values(topic_id=None))
+    db.execute(delete(topics).where(topics.c.id == topic_id))
+    return Response(status_code=204)
 
 
 @router.get("/question-sets")

@@ -16,7 +16,7 @@ export const errorLabels = {
 export type Resource = {
   id: string; title: string; kind: "video" | "link"; url: string | null;
   class_id: string; topic_id: string; error_code: keyof typeof errorLabels | null;
-  start_seconds: number; positions?: number[];
+  start_seconds: number; positions?: number[]; stream_uid?: string | null;
 };
 
 export function ResourceList({ token, items }: { token: string; items: Resource[] }) {
@@ -70,6 +70,7 @@ export function ResourceLibrary({ token, classes, topics }: {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<Resource | null>(null);
   const [query, setQuery] = useState("");
   const [classFilter, setClassFilter] = useState("");
   const [player, setPlayer] = useState<{ resource: Resource; url: string; expires: number } | null>(null);
@@ -89,22 +90,45 @@ export function ResourceLibrary({ token, classes, topics }: {
     setError("");
     setBusy(true);
     try {
-      const resource = await request<Resource>(token, "/learning-resources", {
+      const body = {
         class_id: values.get("class_id"), topic_id: values.get("topic_id"), title: values.get("title"),
         error_code: values.get("error_code") || null,
         ...(kind === "link" ? { url: values.get("url") } : {
           stream_uid: values.get("stream_uid"), start_seconds: Number(values.get("start_seconds")),
         }),
-      });
-      setItems((current) => [...(current ?? []), resource]);
-      push({ tone: "success", title: "Đã thêm tài liệu", text: resource.title });
+      };
+      const resource = editing
+        ? await request<Resource>(token, `/learning-resources/${editing.id}`, body, "PUT")
+        : await request<Resource>(token, "/learning-resources", body);
+      setItems((current) => editing
+        ? (current ?? []).map((item) => item.id === resource.id ? resource : item) : [...(current ?? []), resource]);
+      push({ tone: "success", title: editing ? "Đã lưu tài liệu" : "Đã thêm tài liệu", text: resource.title });
       form.reset();
       setKind("link");
       setOpen(false);
+      setEditing(null);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Chưa thêm được tài liệu.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  function startEdit(resource: Resource) {
+    setEditing(resource);
+    setKind(resource.kind);
+    setError("");
+    setOpen(true);
+  }
+
+  async function remove(resource: Resource) {
+    if (!window.confirm(`Xoá tài liệu “${resource.title}”?`)) return;
+    try {
+      await request(token, `/learning-resources/${resource.id}`, undefined, "DELETE");
+      setItems((current) => (current ?? []).filter((item) => item.id !== resource.id));
+      push({ tone: "success", title: "Đã xoá tài liệu", text: resource.title });
+    } catch (failure) {
+      push({ tone: "error", title: "Chưa xoá được tài liệu", text: failure instanceof Error ? failure.message : undefined });
     }
   }
 
@@ -123,7 +147,7 @@ export function ResourceLibrary({ token, classes, topics }: {
   const rows = (items ?? []).filter((item) => (!classFilter || item.class_id === classFilter)
     && normalize(`${item.title} ${topicName(item.topic_id)}`).includes(normalize(query)));
   const action = <button type="button" disabled={!ready} title={ready ? undefined : "Cần có lớp và chủ đề trước"}
-    onClick={() => setOpen(true)}><Icon name="plus" />Thêm tài liệu</button>;
+    onClick={() => { setEditing(null); setKind("link"); setOpen(true); }}><Icon name="plus" />Thêm tài liệu</button>;
 
   return <>
     <PageHeader title="Tài liệu học lại" actions={action}
@@ -148,42 +172,49 @@ export function ResourceLibrary({ token, classes, topics }: {
             <td>{topicName(item.topic_id)}</td>
             <td>{className(item.class_id)}</td>
             <td>{item.error_code ? <Badge tone="amber">{errorLabels[item.error_code]}</Badge> : <span className="muted">Dùng chung</span>}</td>
-            <td className="cell-end">{item.kind === "link" && item.url
+            <td className="cell-end nowrap">{item.kind === "link" && item.url
               ? <a className="text-link" href={item.url} target="_blank" rel="noreferrer">Mở<Icon name="arrow" width={14} height={14} /></a>
-              : <button type="button" className="secondary small" onClick={() => void play(item)}><Icon name="play" width={16} height={16} />Xem</button>}</td>
+              : <button type="button" className="secondary small" onClick={() => void play(item)}><Icon name="play" width={16} height={16} />Xem</button>}
+              <button type="button" className="icon-button subtle" aria-label={`Sửa ${item.title}`} title="Sửa tài liệu"
+                onClick={() => startEdit(item)}><Icon name="edit" width={17} height={17} /></button>
+              <button type="button" className="icon-button subtle danger" aria-label={`Xoá ${item.title}`} title="Xoá tài liệu"
+                onClick={() => void remove(item)}><Icon name="trash" width={17} height={17} /></button></td>
           </tr>)}</tbody>
         </table></div>}
     </section>
 
-    <Drawer open={open} onClose={() => { setOpen(false); setError(""); }} title="Thêm tài liệu"
+    <Drawer open={open} onClose={() => { setOpen(false); setError(""); setEditing(null); }} title={editing ? "Sửa tài liệu" : "Thêm tài liệu"}
       description="Tài liệu gắn với một lớp và một chủ đề; có thể chỉ gợi ý khi học sinh mắc một loại lỗi cụ thể."
       footer={<>
         <button type="button" className="secondary" onClick={() => setOpen(false)}>Huỷ</button>
-        <button form="resource-form" disabled={busy} data-loading={busy || undefined}>Thêm tài liệu</button>
+        <button form="resource-form" disabled={busy} data-loading={busy || undefined}>{editing ? "Lưu thay đổi" : "Thêm tài liệu"}</button>
       </>}>
-      <form id="resource-form" className="form" onSubmit={(event) => void add(event)}>
+      <form id="resource-form" key={editing?.id ?? "new"} className="form" onSubmit={(event) => void add(event)}>
         {error && <p className="form-error" role="alert">{error}</p>}
-        <label>Tên tài liệu<input name="title" required maxLength={160} placeholder="Ví dụ: Video giải phương trình bậc hai" /></label>
+        <label>Tên tài liệu<input name="title" required maxLength={160} defaultValue={editing?.title}
+          placeholder="Ví dụ: Video giải phương trình bậc hai" /></label>
         <div className="segmented" role="radiogroup" aria-label="Loại tài liệu">
           <button type="button" role="radio" aria-checked={kind === "link"} onClick={() => setKind("link")}><Icon name="file" width={16} height={16} />Liên kết</button>
           <button type="button" role="radio" aria-checked={kind === "video"} onClick={() => setKind("video")}><Icon name="play" width={16} height={16} />Video riêng tư</button>
         </div>
-        {kind === "link" ? <label>Liên kết (https://…)<input name="url" type="url" maxLength={2000} required placeholder="https://" /></label> :
+        {kind === "link" ? <label>Liên kết (https://…)<input name="url" type="url" maxLength={2000} required placeholder="https://"
+          defaultValue={editing?.url ?? undefined} /></label> :
           <div className="field-row">
-            <label>Mã video Stream<input name="stream_uid" pattern="[a-f0-9]{32}" required className="mono" /></label>
-            <label>Bắt đầu ở giây<input name="start_seconds" type="number" min="0" max="86400" defaultValue={0} required /></label>
+            <label>Mã video Stream<input name="stream_uid" pattern="[a-f0-9]{32}" required className="mono"
+              defaultValue={editing?.stream_uid ?? undefined} /></label>
+            <label>Bắt đầu ở giây<input name="start_seconds" type="number" min="0" max="86400" defaultValue={editing?.start_seconds ?? 0} required /></label>
           </div>}
         <div className="field-row">
-          <label>Lớp áp dụng<select name="class_id" required defaultValue={classes.length === 1 ? classes[0].id : ""}>
+          <label>Lớp áp dụng<select name="class_id" required defaultValue={editing?.class_id ?? (classes.length === 1 ? classes[0].id : "")}>
             <option value="">Chọn lớp</option>
             {classes.map((room) => <option value={room.id} key={room.id}>{room.name}</option>)}
           </select></label>
-          <label>Chủ đề<select name="topic_id" required defaultValue="">
+          <label>Chủ đề<select name="topic_id" required defaultValue={editing?.topic_id ?? ""}>
             <option value="">Chọn chủ đề</option>
             {topics.map((topic) => <option key={topic.id} value={topic.id}>Khối {topic.grade_level} · {topic.name}</option>)}
           </select></label>
         </div>
-        <label>Gợi ý khi học sinh mắc lỗi<select name="error_code" defaultValue="">
+        <label>Gợi ý khi học sinh mắc lỗi<select name="error_code" defaultValue={editing?.error_code ?? ""}>
           <option value="">Mọi lỗi trong chủ đề</option>
           {Object.entries(errorLabels).map(([code, label]) => <option value={code} key={code}>{label}</option>)}
         </select></label>

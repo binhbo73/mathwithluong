@@ -195,6 +195,8 @@ export function Assignments({ token, teacher, classes, sets, initialOpen, startN
       } else if (saved.published_version) {
         row = await request<Saved>(token, `/assignments/${saved.id}/rubric/versions`, {
           expected_revision: saved.revision, questions, pass_score: draft.pass_score,
+          title: settings.title, open_at: settings.open_at, due_at: settings.due_at,
+          max_attempts: settings.max_attempts, allow_late: settings.allow_late,
         });
       } else {
         row = await request<Saved>(token, `/assignments/${saved.id}`, {
@@ -217,6 +219,19 @@ export function Assignments({ token, teacher, classes, sets, initialOpen, startN
       updateRow({ ...saved, published_version: version.version_no });
       setHistory(await request<Version[]>(token, `${path}/rubric/versions`));
     }, "Đã phát hành bài giao, học sinh đã thấy bài");
+  }
+
+  function deleteAssignment(row: Saved) {
+    if (!window.confirm(`Xoá bài giao “${row.draft.title || "Chưa đặt tên"}”? Bài đã có học sinh nộp thì không xoá được.`)) return;
+    void run(async () => {
+      await request(token, `/assignments/${row.id}`, undefined, "DELETE");
+      setRows((current) => current.filter((item) => item.id !== row.id));
+      if (saved?.id === row.id) {
+        setDraft(null);
+        setSaved(null);
+        setDirty(false);
+      }
+    }, "Đã xoá bài giao");
   }
 
   function importRubric(file: File) {
@@ -329,14 +344,19 @@ export function Assignments({ token, teacher, classes, sets, initialOpen, startN
           action={classes.length ? create : undefined} />
           : !list.length ? <EmptyState icon="search" title="Không có bài giao phù hợp" />
           : <div className="table-wrap"><table className="table clickable">
-            <thead><tr><th>Tên bài</th><th>Lớp</th><th>Trạng thái</th><th>Hạn nộp</th><th aria-label="Mở" /></tr></thead>
+            <thead><tr><th>Tên bài</th><th>Lớp</th><th>Trạng thái</th><th>Hạn nộp</th><th aria-label="Thao tác" /></tr></thead>
             <tbody>{list.map((row) => <tr key={row.id} tabIndex={0} onClick={() => openEditor(row)}
               onKeyDown={(event) => { if (event.key === "Enter") openEditor(row); }}>
               <td><span className="cell-title"><span className="row-icon"><Icon name="clipboard" width={18} height={18} /></span>{row.draft.title || "Chưa đặt tên"}</span></td>
               <td>{className(row.class_id)}</td>
               <td>{status(row)}</td>
               <td className="nowrap">{formatTime(row.draft.due_at)}</td>
-              <td className="cell-end"><Icon name="chevron-right" width={18} height={18} /></td>
+              <td className="cell-end nowrap" onClick={(event) => event.stopPropagation()}>
+                <button type="button" className="icon-button subtle" aria-label={`Sửa ${row.draft.title}`} title="Sửa bài giao"
+                  onClick={() => openEditor(row)}><Icon name="edit" width={17} height={17} /></button>
+                <button type="button" className="icon-button subtle danger" aria-label={`Xoá ${row.draft.title}`} title="Xoá bài giao"
+                  disabled={busy} onClick={() => deleteAssignment(row)}><Icon name="trash" width={17} height={17} /></button>
+              </td>
             </tr>)}</tbody>
           </table></div>}
       </section>
@@ -360,6 +380,10 @@ export function Assignments({ token, teacher, classes, sets, initialOpen, startN
         <h1>{saved ? draft.title || "Bài giao" : "Bài giao mới"}</h1>
         <p>{saved ? <>{status(saved)} · {className(saved.class_id)}</> : "Điền thông tin, chọn câu hỏi rồi đặt barem cho từng câu."}</p>
       </div>
+      {saved && <div className="page-actions">
+        <button type="button" className="secondary danger-text" disabled={busy} onClick={() => deleteAssignment(saved)}>
+          <Icon name="trash" />Xoá bài giao</button>
+      </div>}
 
     </header>
 
@@ -367,8 +391,9 @@ export function Assignments({ token, teacher, classes, sets, initialOpen, startN
       <div className="editor-main">
         <section className="card">
           <header className="card-head"><div><h2>Thông tin bài giao</h2>
-            {locked && <p>Bài đã phát hành nên chỉ sửa được barem và điểm đạt.</p>}</div></header>
-          <fieldset disabled={busy || locked} className="plain-fieldset">
+            {locked && <p>Bài đã phát hành: sửa tên, giờ mở, hạn nộp, số lượt rồi bấm “Lưu” và “Phát hành bản cập nhật”
+              để học sinh thấy thay đổi. Danh sách câu giữ nguyên.</p>}</div></header>
+          <fieldset disabled={busy} className="plain-fieldset">
             <div className="field-row">
               <label>Lớp<select required value={classId} disabled={Boolean(saved)} onChange={(e) => { setClassId(e.target.value); setDirty(true); }}>
                 {classes.map((room) => <option value={room.id} key={room.id}>{room.name}</option>)}
@@ -542,7 +567,7 @@ export function Assignments({ token, teacher, classes, sets, initialOpen, startN
           <button className="block" disabled={!dirty || busy} data-loading={busy || undefined}>Lưu bản nháp</button>
           {canPublish && <button type="button" className="block success"
             disabled={busy || history.length > 0 && saved.revision === history[history.length - 1].draft_revision}
-            onClick={publish}><Icon name="sparkle" />{locked ? "Phát hành barem mới" : "Phát hành cho học sinh"}</button>}
+            onClick={publish}><Icon name="sparkle" />{locked ? "Phát hành bản cập nhật" : "Phát hành cho học sinh"}</button>}
           {dirty && <p className="hint">Có thay đổi chưa lưu.</p>}
           {!dirty && saved && saved.publication_errors.length > 0 && <ul className="form-error">
             {saved.publication_errors.map((issue) => <li key={issue}>{issue}</li>)}

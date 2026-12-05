@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Icon } from "../../../icons";
 import { useData } from "../../data";
@@ -108,6 +108,8 @@ function DetailPage() {
   const [renaming, setRenaming] = useState<Student | null>(null);
   const [confirm, setConfirm] = useState<{ student: Student; action: "remove" | "delete" | "lock" | "unlock" | "password" } | null>(null);
   const [secret, setSecret] = useState<Credential | null>(null);
+  const [editingClass, setEditingClass] = useState(false);
+  const router = useRouter();
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -193,6 +195,38 @@ function DetailPage() {
     }
   }
 
+  async function saveClass(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const body = { name: String(form.get("name") ?? "").trim(), school_year: String(form.get("school_year") ?? "").trim() };
+    setBusy(true);
+    try {
+      await request(token, `/classes/${id}`, body, "PATCH");
+      await Promise.all([load(), reloadClasses()]);
+      setEditingClass(false);
+      push({ tone: "success", title: "Đã lưu thông tin lớp", text: body.name });
+    } catch (failure) {
+      push({ tone: "error", title: "Chưa lưu được", text: failure instanceof Error ? failure.message : undefined });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteClass() {
+    if (!window.confirm(`Xoá lớp “${name}”? Học sinh sẽ rời lớp (tài khoản vẫn giữ). Lớp còn bài giao thì cần xoá bài giao trước.`)) return;
+    setBusy(true);
+    try {
+      await request(token, `/classes/${id}`, undefined, "DELETE");
+      await reloadClasses();
+      push({ tone: "success", title: "Đã xoá lớp", text: name });
+      router.replace("/lop-hoc/lop");
+    } catch (failure) {
+      push({ tone: "error", title: "Chưa xoá được lớp", text: failure instanceof Error ? failure.message : undefined });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function toggleBoard(show: boolean) {
     try {
       await request(token, `/classes/${id}`, { show_leaderboard: show }, "PATCH");
@@ -235,7 +269,11 @@ function DetailPage() {
     <PageHeader title={name} eyebrow={board?.class.school_year ?? room?.school_year}
       back={{ href: "/lop-hoc/lop", label: "Lớp học" }}
       description={teacher ? "Danh sách học sinh, tài khoản, bảng xếp hạng và chuỗi làm bài của lớp." : "Bảng xếp hạng, chuỗi làm bài và hạn nộp của lớp."}
-      actions={teacher ? <button type="button" onClick={() => { setAdding(true); setFormError(""); }}><Icon name="plus" />Thêm học sinh</button> : undefined} />
+      actions={teacher ? <>
+        <button type="button" className="secondary" onClick={() => setEditingClass(true)}><Icon name="edit" />Sửa lớp</button>
+        <button type="button" className="secondary danger-text" disabled={busy} onClick={() => void deleteClass()}><Icon name="trash" />Xoá lớp</button>
+        <button type="button" onClick={() => { setAdding(true); setFormError(""); }}><Icon name="plus" />Thêm học sinh</button>
+      </> : undefined} />
 
     {error && <p className="form-error" role="alert">{error}</p>}
 
@@ -386,6 +424,16 @@ function DetailPage() {
           <ul>{result.failed.map((item, index) => <li key={index}>{item.full_name}{item.username ? ` (${item.username})` : ""}: {item.error}</li>)}</ul>
         </div>}
       </>}
+    </Modal>
+
+    <Modal open={editingClass} onClose={() => setEditingClass(false)} title="Sửa thông tin lớp"
+      footer={<><button type="button" className="secondary" onClick={() => setEditingClass(false)}>Huỷ</button>
+        <button form="class-edit-form" disabled={busy} data-loading={busy || undefined}>Lưu</button></>}>
+      {editingClass && <form id="class-edit-form" className="form" onSubmit={saveClass}>
+        <label>Tên lớp<input name="name" defaultValue={name} maxLength={120} required autoFocus /></label>
+        <label>Năm học<input name="school_year" defaultValue={board?.class.school_year ?? room?.school_year ?? ""}
+          pattern="[0-9]{4}-[0-9]{4}" required /><span className="hint">Hai năm liên tiếp, ví dụ 2026-2027.</span></label>
+      </form>}
     </Modal>
 
     <Modal open={renaming !== null} onClose={() => setRenaming(null)} title="Sửa họ tên"
